@@ -43,6 +43,8 @@ Below `CONFIDENCE_THRESHOLD`, `verdict` is `undetermined` and `commit` is `null`
 
 ## Steps
 
+Each turn costs time, so batch the reading. Put commands that don't depend on each other in one Bash call, each with an `echo` header so their outputs stay apart, or send several tool calls in one message. Read a file or a log once, with every pattern you need, instead of a `head` and then a `tail` of the same search.
+
 ### 1. Download the failing build
 
 ```bash
@@ -160,11 +162,13 @@ For each distinct last passing run, compare its app and test commits with the fa
 
 ```bash
 git -C repos/app log --oneline --stat <last passing app commit>..<failing app commit>
-git -C repos/app diff <last passing app commit> <failing app commit>
+git -C repos/app log -p --format='commit %H %s' <last passing app commit>..<failing app commit> > app-range.diff
 
 git -C repos/tests log --oneline --stat <last passing test_sha>..<failing test_sha>
-git -C repos/tests diff <last passing test_sha> <failing test_sha>
+git -C repos/tests log -p --format='commit %H %s' <last passing test_sha>..<failing test_sha> > tests-range.diff
 ```
+
+Write each range's commits once to its file, as here, and read them from it with `sed -n` and `grep -n`, instead of one `git diff` or `git show` per file or commit. Each commit starts at its `commit <sha>` line. When groups have different last passing runs, give each range its own file name.
 
 The app commits are those from step 5, with the tag's commit for a released image; a comparison with a released image is weaker, since the image may differ from its tag, so say so and lower the confidence.
 
@@ -256,7 +260,7 @@ Each item ends with its outcome: `Ruled in.` for the cause behind the group's ve
 - Test data: no record from another test or run clashes with the request. Ruled out.
 ```
 
-Keep the whole file to 40 lines at most. Name each source in a few words and leave the quotes to the `evidence` in `answer.json`.
+Keep the whole file to 40 lines at most. Name each source in a few words and leave the quotes to the `evidence` in `answer.json`. Plan the lines before you write, so the file fits the first time: one heading per group plus one line per item, no blank lines between items, and with many groups, fold a group's infra and test data items into one line.
 
 Check before you finish: one heading per group, in the order of `groups`; each `Ruled in.` item matches its group's `verdict` and `commit`, and each `Leaning, not ruled in:` item its group's `leaning`; 40 lines at most (`wc -l reasoning.md`).
 
