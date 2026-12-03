@@ -81,7 +81,7 @@ else git -C repos/tests show "HEAD:$CONFIG" > config.yml && echo "config: defaul
 node repos/tests/analyser/config.ts config.yml > config.json && cat config.json
 ```
 
-`config.json` holds `test_workflow` (the workflow file whose runs are the builds), `artifact_prefix` (each run's artifact is the prefix and the run number), `test_paths` (git pathspecs of the test code) and `logs` (each app log's `path` inside an artifact, with `about`, what it holds). Read its values with `jq -r` wherever the steps below use them.
+`config.json` holds `test_workflow` (the workflow file whose runs are the builds), `artifact_prefix` (each run's artifact is the prefix and the run number), `test_paths` (git pathspecs of the test code, which step 6 uses to tell a test change from an app change) and `logs` (each app log's `path` inside an artifact, with `about`, what it holds). Read its values with `jq -r` wherever the steps below use them.
 
 ### 3. List the failures
 
@@ -178,11 +178,10 @@ git -C repos/app log --oneline --stat <last passing app commit>..<failing app co
 git -C repos/app log -p --format='commit %H %s' <last passing app commit>..<failing app commit> > app-range.diff
 
 git -C repos/tests log --oneline --stat <last passing test_sha>..<failing test_sha>
-jq -r '.test_paths[]' config.json | tr '\n' '\0' | xargs -0 \
-    git -C repos/tests log -p --format='commit %H %s' <last passing test_sha>..<failing test_sha> -- > tests-range.diff
+git -C repos/tests log -p --format='commit %H %s' <last passing test_sha>..<failing test_sha> > tests-range.diff
 ```
 
-The test range's diff holds only the config's `test_paths`, the test code. Its `--stat` still lists every commit, so a change elsewhere in the test repo, such as to the suite workflow, can be read on its own when it bears on an infra cause.
+The test range holds every change in the test repo, such as to the suite workflow, the lock file or the env files, and any of them can be a cause. The config's `test_paths` say which files are test code: a change under them is a test change. When the app repo and the test repo are the same repo, a commit in the range that touches only files outside `test_paths` is an app change.
 
 Write each range's commits once to its file, as here, and read them from it with `sed -n` and `grep -n`, instead of one `git diff` or `git show` per file or commit. Each commit starts at its `commit <sha>` line. When groups have different last passing runs, give each range its own file name.
 
@@ -239,7 +238,7 @@ Set `flake: true` when a test both passed and failed on the same app and test co
             "evidence": [
                 "results.json: <test> expected 200, received 422 at leaveRequest.spec.ts:88",
                 "run <id>: <test> passed on app <sha>, test <sha>",
-                "containers.log 10:41:07: <the log line>",
+                "<log file from config logs> 10:41:07: <the log line>",
                 "<commit> changes <file>: <the changed line>"
             ]
         }
@@ -272,7 +271,7 @@ Each item ends with its outcome: `Ruled in.` for the cause behind the group's ve
 - App `<short sha>`: changes the date check the endpoint calls, and the new check rejects a one-day request, which matches the 422. Ruled in.
 - Test `<short sha>`: changes the leave request factory, but it builds the same dates as in the last passing run. Ruled out.
 - Range `<short sha>...<short sha>`: 5 other app commits and 2 other test commits touch nothing on the failing path. Ruled out.
-- Infra: no container restart or database error in `containers.log` during the test. Ruled out.
+- Infra: no container restart or database error in the app logs during the test. Ruled out.
 - Test data: no record from another test or run clashes with the request. Ruled out.
 ```
 

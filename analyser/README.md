@@ -29,7 +29,7 @@ The test repo's `.github/why-is-my-test-red.yml` tells the analyser where things
 
 - `test_workflow`: the workflow file whose runs are the builds, `orangehrm-suite.yml`.
 - `artifact_prefix`: each run's artifact is this prefix and the run number, `evidence-run-N`.
-- `test_paths`: the test code, as git pathspecs. The analyser reads the test repo's changes between two builds only under these paths.
+- `test_paths`: the test code, as git pathspecs. A change under them is a test change; when the app and the tests share a repo, a commit outside them is an app change. In this repo the test repo holds only test code, `infra/**` included.
 - `logs`: each app log in an artifact, with a line on what it holds.
 
 The analyser reads the config at the failing build's test commit, so an old build is read with the config it had. A test commit older than the file is read with the config on the default branch.
