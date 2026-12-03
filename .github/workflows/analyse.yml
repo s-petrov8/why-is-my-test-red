@@ -99,6 +99,17 @@ jobs:
             - name: Install Claude Code
               run: npm install --global @anthropic-ai/claude-code@2.1.126
 
+            # The subprocess env scrub runs the agent's shell commands under bubblewrap.
+            - name: Install bubblewrap
+              run: |
+                  sudo apt-get update -qq
+                  sudo apt-get install -y -qq bubblewrap
+                  if ! bwrap --unshare-user --unshare-pid --dev-bind / / true; then
+                      # Ubuntu 24.04 restricts unprivileged user namespaces through AppArmor.
+                      sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+                      bwrap --unshare-user --unshare-pid --dev-bind / / true
+                  fi
+
             - name: Make the working folder
               env:
                   GH_TOKEN: ${{ github.token }}
