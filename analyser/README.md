@@ -39,6 +39,8 @@ claude -p --plugin-dir <checkout of this repo> --agent why-is-my-test-red:failur
 
 A `claude` session started from the command line with the same `--plugin-dir` can also run it as a subagent of type `why-is-my-test-red:failure-analyser`, which preloads the skill. That session needs Bash, Read and Write itself, because a subagent gets only tools its parent has.
 
+The scripts are TypeScript run with plain `node`, so they need Node 22.18 or later, which strips types by default. The `package.json` beside them marks them as ES modules, so they stay ESM in a plugin copy with no root `package.json`.
+
 To install the plugin instead of loading it per session:
 
 ```bash

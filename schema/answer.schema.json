@@ -55,7 +55,7 @@
             "additionalProperties": false,
             "properties": {
                 "tests": {
-                    "description": "Canonical test ids, `<spec path> > <describe titles> > <test title>`, as analyser/failing-tests.ts prints them.",
+                    "description": "Canonical test ids, `<spec path> > <describe titles> > <test title>`, as skills/failure-analyser/scripts/failing-tests.ts prints them.",
                     "type": "array",
                     "minItems": 1,
                     "uniqueItems": true,

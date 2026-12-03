@@ -220,7 +220,7 @@ Set `flake: true` when a test both passed and failed on the same app and test co
 
 ### 9. Write `answer.json`
 
-`answer.json` must match the answer schema, `schema/answer.schema.json` in the test repo (`repos/tests/schema/answer.schema.json`). The schema is the contract: it lists every field, its type and the rules between them, and the scorer validates against it. In short:
+`answer.json` must match the answer schema, `${CLAUDE_SKILL_DIR}/../../schema/answer.schema.json`, which ships with this plugin; the answer checker carries it. The schema is the contract: it lists every field, its type and the rules between them, and the scorer validates against it. In short:
 
 ```json
 {
