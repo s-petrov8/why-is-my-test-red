@@ -8,19 +8,43 @@ An evaluation loop checks it. A mutator plants a fault in the app among harmless
 
 ## What's here
 
-- `failing-tests.ts`: prints the id of every failing test in a Playwright JSON report.
-- `config.ts`: prints a project's analyser config, `.github/why-is-my-test-red.yml`, as JSON.
-- `check-answer.ts`: checks an `answer.json` against the answer schema, `schema/answer.schema.json`, with the small validator in `json-schema.ts`.
-- `score.ts`: the scorer.
-- `*.test.ts`: unit tests for all of them, run with `npm run test:analyser`.
-- The analyser itself is the skill `.claude/skills/failure-analyser/`, with a copy at `.agents/skills/failure-analyser/`.
-- `.claude/agents/failure-analyser.md` runs that skill on Sonnet with only Bash, Read and Write. With no other tools to describe, a run starts at about 8 k tokens instead of 55 k. Run it from the repo root, with an empty working folder:
+The analyser ships as a Claude Code plugin, `why-is-my-test-red`, whose root is the repo root:
 
-```bash
-claude -p --agent failure-analyser --model sonnet --effort medium --tools Bash,Read,Write --strict-mcp-config --permission-mode bypassPermissions "Explain why CI run <run id> of s-petrov8/why-is-my-test-red failed. Your working folder is <empty folder>."
+```text
+.claude-plugin/
+    plugin.json          the plugin manifest
+    marketplace.json     this repo as a one-plugin marketplace
+agents/
+    failure-analyser.md  the agent that runs the skill
+skills/failure-analyser/
+    SKILL.md             the analyser's method
+    scripts/             the scripts the skill runs, with their unit tests
+schema/
+    answer.schema.json   the answer.json contract
 ```
 
-A `claude` session started from the command line can also run it as a subagent of type `failure-analyser`, which preloads the skill. That session needs Bash, Read and Write itself, because a subagent gets only tools its parent has. Sessions in the Claude desktop app don't list this agent type.
+- `skills/failure-analyser/scripts/failing-tests.ts`: prints the id of every failing test in a Playwright JSON report.
+- `skills/failure-analyser/scripts/config.ts`: prints a project's analyser config, `.github/why-is-my-test-red.yml`, as JSON.
+- `skills/failure-analyser/scripts/check-answer.ts`: checks an `answer.json` against the answer schema, `schema/answer.schema.json`, with the small validator in `json-schema.ts` beside it.
+- `analyser/score.ts`, in this folder: the scorer.
+- `*.test.ts`: unit tests for all of them, run with `npm run test:analyser`.
+
+The skill runs its scripts from the plugin, as `${CLAUDE_SKILL_DIR}/scripts/<name>.ts`. Claude Code fills in that path when a session loads the skill with the Skill tool. The agent's own text names the plugin root as `${CLAUDE_PLUGIN_ROOT}`, which Claude Code fills in, and tells the agent to use it wherever the skill's text still holds the placeholder, as it does when the agent reads `SKILL.md` with the Read tool or gets the skill preloaded. Neither variable is set in the shell. From the repo it analyses, the analyser takes only the config.
+
+Claude Code names a plugin's agent and skill `<plugin>:<name>`, so both are `why-is-my-test-red:failure-analyser`. The agent runs the skill on Sonnet with only Bash, Read and Write. With no other tools to describe, a run starts at about 8 k tokens instead of 55 k. Run it with `--plugin-dir` set to a checkout of this repo, from an empty working folder:
+
+```bash
+claude -p --plugin-dir <checkout of this repo> --agent why-is-my-test-red:failure-analyser --model sonnet --effort medium --tools Bash,Read,Write --strict-mcp-config --permission-mode bypassPermissions "Explain why CI run <run id> of s-petrov8/why-is-my-test-red failed. Your working folder is <empty folder>."
+```
+
+A `claude` session started from the command line with the same `--plugin-dir` can also run it as a subagent of type `why-is-my-test-red:failure-analyser`, which preloads the skill. That session needs Bash, Read and Write itself, because a subagent gets only tools its parent has.
+
+To install the plugin instead of loading it per session:
+
+```bash
+claude plugin marketplace add s-petrov8/why-is-my-test-red
+claude plugin install why-is-my-test-red@why-is-my-test-red
+```
 
 ## Inputs
 
@@ -63,7 +87,7 @@ tests/app/api/employeeSearch.spec.ts > api/v2/pim/employees GET > should combine
 `failing-tests.ts` prints these ids for every test Playwright marks as unexpected (failed or timed out), except one interrupted because the whole run stopped:
 
 ```bash
-node analyser/failing-tests.ts evidence-run-1/json-report/results.json
+node skills/failure-analyser/scripts/failing-tests.ts evidence-run-1/json-report/results.json
 ```
 
 The mutator and the analyser both use it, so their ids always match.
@@ -76,7 +100,7 @@ One JSON file per failing build, `answer.json` in the analyser's working folder.
 - `schema_version`, a required field of every answer, is the contract's own version, `1`. It goes up only when a change refuses an answer the previous version accepted; a new optional field keeps it. A checker for one version refuses an answer of another with one clear message.
 
 ```bash
-node analyser/check-answer.ts answer.json
+node skills/failure-analyser/scripts/check-answer.ts answer.json
 ```
 
 prints that the answer matches, or exits 1 with one line per broken rule, each naming where in the answer it broke. `json-schema.ts` supports only the keywords the schema uses. It walks the whole schema once, when `check-answer.ts` loads, and refuses any other keyword anywhere in it, so no rule is skipped for an answer that happens not to reach it.

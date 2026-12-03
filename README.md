@@ -9,7 +9,8 @@ This repo holds the system the analyser examines, a Playwright suite running aga
 - `tests/`, `pages/`, `fixtures/`, `helpers/`: the Playwright and TypeScript suite, copied from [playwright-qa-portfolio](https://github.com/s-petrov8/playwright-qa-portfolio).
 - `infra/`: starts OrangeHRM and MariaDB with Docker Compose and installs OrangeHRM unattended.
 - `.github/workflows/orangehrm-suite.yml`: runs the suite, one fresh instance per run, and uploads the test report and application logs.
-- `analyser/`: the failing-test lister, the scorer and the formats they use. The analyser skill is `.claude/skills/failure-analyser/`.
+- `.claude-plugin/`, `agents/`, `skills/failure-analyser/`: the analyser as a Claude Code plugin, with the scripts its skill runs.
+- `analyser/`: the scorer and the formats the analyser uses.
 
 ## Run it
 

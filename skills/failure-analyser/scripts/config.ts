@@ -8,7 +8,7 @@
  * lists of one-level maps (`- path: x` then `  about: y`). Comments and blank
  * lines are skipped.
  *
- * Usage: node analyser/config.ts <why-is-my-test-red.yml>
+ * Usage: node skills/failure-analyser/scripts/config.ts <why-is-my-test-red.yml>
  */
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
@@ -171,7 +171,7 @@ function main(argv: string[]): number {
     const [file] = argv;
     if (!file) {
         process.stderr.write(
-            'Usage: node analyser/config.ts <why-is-my-test-red.yml>\n'
+            'Usage: node skills/failure-analyser/scripts/config.ts <why-is-my-test-red.yml>\n'
         );
         return 2;
     }

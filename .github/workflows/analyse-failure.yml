@@ -64,7 +64,9 @@ jobs:
                       # Another provider serves only its own models, so background calls use the same one.
                       export ANTHROPIC_BASE_URL="$BASE_URL" ANTHROPIC_DEFAULT_HAIKU_MODEL="$MODEL"
                   fi
-                  claude -p --agent failure-analyser --model "$MODEL" --effort medium \
+                  # The repo root is the plugin; its agent goes by <plugin>:<agent>.
+                  claude -p --plugin-dir "$GITHUB_WORKSPACE" --agent why-is-my-test-red:failure-analyser \
+                      --model "$MODEL" --effort medium \
                       --tools Bash,Read,Write --strict-mcp-config --permission-mode bypassPermissions \
                       --output-format stream-json --verbose \
                       "Explain why CI run $RUN_ID of s-petrov8/why-is-my-test-red failed. Your working folder is $WORK_DIR." \
@@ -76,7 +78,7 @@ jobs:
               run: |
                   mkdir -p "$RUNNER_TEMP/upload"
                   CHECK="$RUNNER_TEMP/upload/answer-check.txt"
-                  if node analyser/check-answer.ts "$WORK_DIR/answer.json" > "$CHECK" 2>&1; then
+                  if node skills/failure-analyser/scripts/check-answer.ts "$WORK_DIR/answer.json" > "$CHECK" 2>&1; then
                       cat "$CHECK"
                       rm "$CHECK"
                   else

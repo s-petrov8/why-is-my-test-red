@@ -1,0 +1,14 @@
+{
+    "name": "why-is-my-test-red",
+    "owner": { "name": "Stoyan Petrov" },
+    "metadata": {
+        "description": "The why-is-my-test-red plugin, from its own repo."
+    },
+    "plugins": [
+        {
+            "name": "why-is-my-test-red",
+            "source": "./",
+            "description": "The failure analyser: its skill, its agent and the scripts the skill runs."
+        }
+    ]
+}

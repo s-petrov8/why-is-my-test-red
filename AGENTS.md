@@ -72,7 +72,7 @@ These win over the Constitution and the skills, because they change the evidence
 
 ## Skills Index
 
-Your harness loads skills from its native directory. Claude Code uses `.claude/skills/`, Codex, Cursor and Copilot use `.agents/skills/`.
+Your harness loads skills from its native directory. Claude Code uses `.claude/skills/`, Codex, Cursor and Copilot use `.agents/skills/`. The analyser's skill is the exception: it ships in the repo's Claude Code plugin, at `skills/failure-analyser/`, and loads with the plugin.
 
 - `ai-native-workflow`: first on any non-trivial task.
 - `playwright-cli`: exploring the live app before any UI code.
@@ -89,7 +89,7 @@ Your harness loads skills from its native directory. Claude Code uses `.claude/s
 - `common-tasks`: a prompt template; the verification checklist.
 - `refactor-values`: changing an existing enum or static value.
 - `debugging`: a failing, flaky or slow test; a `ZodError`; CI-only red.
-- `failure-analyser`: explaining why a CI build failed, given its run id; never scaffold work.
+- `why-is-my-test-red:failure-analyser`: the analyser plugin's skill, in `skills/failure-analyser/`; explaining why a CI build failed, given its run id; never scaffold work.
 - `pr-reviewer`: reviewing a named branch against the base.
 - `skill-creator`: creating or improving a skill.
 
