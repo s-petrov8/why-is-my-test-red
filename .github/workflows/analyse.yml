@@ -99,11 +99,12 @@ jobs:
             - name: Install Claude Code
               run: npm install --global @anthropic-ai/claude-code@2.1.126
 
-            # The subprocess env scrub runs the agent's shell commands under bubblewrap.
-            - name: Install bubblewrap
+            # The subprocess env scrub runs every shell command of the agent in Claude Code's
+            # sandbox, which needs bubblewrap and socat.
+            - name: Install the sandbox's tools
               run: |
                   sudo apt-get update -qq
-                  sudo apt-get install -y -qq bubblewrap
+                  sudo apt-get install -y -qq bubblewrap socat
                   if ! bwrap --unshare-user --unshare-pid --dev-bind / / true; then
                       # Ubuntu 24.04 restricts unprivileged user namespaces through AppArmor.
                       sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
@@ -127,18 +128,25 @@ jobs:
                   MODEL: ${{ inputs.model || 'sonnet' }}
                   BASE_URL: ${{ inputs.base_url }}
                   CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1'
-                  # Strips the API key from the agent's shell commands, which read the run's evidence.
-                  # GH_TOKEN stays, so the agent's gh and git calls keep the job's read-only token.
+                  # Strips the API key from the agent's shell commands, which read the run's evidence,
+                  # and runs each of them sandboxed. GH_TOKEN stays, so gh and git keep the job's token.
                   CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: '1'
+                  # The sandbox lets commands write only under the session's folder, the working
+                  # folder, and reach only GitHub, where artifacts and logs come from blob storage.
+                  SANDBOX: >-
+                      {"sandbox": {"network": {"allowedDomains": ["github.com", "*.github.com",
+                      "*.githubusercontent.com", "*.blob.core.windows.net"]}}}
               run: |
                   if [ -n "$BASE_URL" ]; then
                       # Another provider serves only its own models, so background calls use the same one.
                       export ANTHROPIC_BASE_URL="$BASE_URL" ANTHROPIC_DEFAULT_HAIKU_MODEL="$MODEL"
                   fi
+                  cd "$WORK_DIR"
                   # A plugin's agent goes by <plugin>:<agent>.
-                  claude -p --plugin-dir "$PLUGIN_DIR" --agent why-is-my-test-red:failure-analyser \
+                  claude -p --settings "$SANDBOX" --plugin-dir "$PLUGIN_DIR" --agent why-is-my-test-red:failure-analyser \
                       --model "$MODEL" --effort medium \
-                      --tools Bash,Read,Write --strict-mcp-config --permission-mode bypassPermissions \
+                      --tools Bash,Read,Write --strict-mcp-config \
+                      --permission-mode bypassPermissions --allowedTools Bash,Read,Write \
                       --output-format stream-json --verbose \
                       "Explain why CI run $RUN_ID of $GITHUB_REPOSITORY failed. Your working folder is $WORK_DIR." \
                       > "$RUNNER_TEMP/agent-log.jsonl"
