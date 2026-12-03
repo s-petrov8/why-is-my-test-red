@@ -112,6 +112,10 @@ The project sets the secret `ANTHROPIC_API_KEY` and, optionally, the variables `
 
 The workflow analyses a run of the calling repo, through `gh` with the job's own token, so the listener's job grants `actions: read` and `contents: read`. It checks out this plugin at the commit the caller pinned, read from `job.workflow_repository` and `job.workflow_sha`, so a project on `v0.1.0` runs `v0.1.0`'s skill. The answer goes only to the run: `answer.json`, `reasoning.md` and the agent log in the artifact `analysis-<run_id>`, and `reasoning.md` in the job summary. An `answer.json` that fails the schema check fails the job, with the errors in the summary and in `answer-check.txt` in the artifact.
 
+The agent's shell commands run without the API key: the step sets `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB`, which strips credentials from Claude Code's subprocesses and leaves `GH_TOKEN` in place for `gh` and `git`.
+
+The analyser reads every repo through the job's token, which reaches only the calling repo. So a private app repo is supported only when it is the calling repo itself; a private app repo elsewhere can't be cloned yet. A public app repo needs no token.
+
 A `workflow_run` listener gets the base repo's secrets even when the run it follows came from a stranger's pull request, and the analyser reads that run's code and evidence with the API key in reach. So the workflow first reads the run's head repo, and when it isn't the calling repo it skips the analysis with a notice in the summary, unless the caller sets `allow_fork_runs: true`.
 
 ## Inputs

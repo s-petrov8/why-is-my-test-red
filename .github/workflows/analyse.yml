@@ -48,6 +48,8 @@ jobs:
     # a stranger's pull request, so a run from another head repo is skipped unless the caller opts in.
     check:
         runs-on: ubuntu-24.04
+        permissions:
+            actions: read
         timeout-minutes: 5
         outputs:
             analyse: ${{ steps.head.outputs.analyse }}
@@ -114,6 +116,9 @@ jobs:
                   MODEL: ${{ inputs.model || 'sonnet' }}
                   BASE_URL: ${{ inputs.base_url }}
                   CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1'
+                  # Strips the API key from the agent's shell commands, which read the run's evidence.
+                  # GH_TOKEN stays, so the agent's gh and git calls keep the job's read-only token.
+                  CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: '1'
               run: |
                   if [ -n "$BASE_URL" ]; then
                       # Another provider serves only its own models, so background calls use the same one.
