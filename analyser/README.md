@@ -9,8 +9,9 @@ An evaluation loop checks it. A mutator plants a fault in the app among harmless
 ## What's here
 
 - `failing-tests.ts`: prints the id of every failing test in a Playwright JSON report.
+- `config.ts`: prints a project's analyser config, `.github/why-is-my-test-red.yml`, as JSON.
 - `score.ts`: the scorer.
-- `*.test.ts`: unit tests for both, run with `npm run test:analyser`.
+- `*.test.ts`: unit tests for all three, run with `npm run test:analyser`.
 - The analyser itself is the skill `.claude/skills/failure-analyser/`, with a copy at `.agents/skills/failure-analyser/`.
 - `.claude/agents/failure-analyser.md` runs that skill on Sonnet with only Bash, Read and Write. With no other tools to describe, a run starts at about 8 k tokens instead of 55 k. Run it from the repo root, with an empty working folder:
 
@@ -22,7 +23,16 @@ A `claude` session started from the command line can also run it as a subagent o
 
 ## Inputs
 
-The analyser gets one thing: the failing build's run id. The test repo is always `s-petrov8/why-is-my-test-red`, and every build is a run of its `orangehrm-suite.yml` workflow.
+The analyser gets one thing: the failing build's run id. The test repo is always `s-petrov8/why-is-my-test-red`.
+
+The test repo's `.github/why-is-my-test-red.yml` tells the analyser where things are:
+
+- `test_workflow`: the workflow file whose runs are the builds, `orangehrm-suite.yml`.
+- `artifact_prefix`: each run's artifact is this prefix and the run number, `evidence-run-N`.
+- `test_paths`: the test code, as git pathspecs. The analyser reads the test repo's changes between two builds only under these paths.
+- `logs`: each app log in an artifact, with a line on what it holds.
+
+The analyser reads the config at the failing build's test commit, so an old build is read with the config it had. A test commit older than the file is read with the config on the default branch.
 
 It reads the app repo URL and the app commit from the failing build's `app-logs/build-info.json`. For each failing test it finds the last earlier build on the failing build's line of history where that test passed, by walking up to 30 earlier runs of the workflow, newest first, and compares the code of the two builds. Different tests can have different last passing builds.
 
