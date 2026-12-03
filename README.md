@@ -2,7 +2,7 @@
 
 A learning project: a tool that explains why a test failed in CI. It will give each failure a verdict with evidence, using test output, application logs and what changed since the last passing build.
 
-This repo holds the system the analyser examines, a Playwright suite running against a private OrangeHRM, and a first draft of the analyser with its scorer. `analyser/README.md` describes the analyser, its answer format and how it is scored.
+This repo holds the system the analyser examines, a Playwright suite running against a private OrangeHRM, and a first draft of the analyser. `analyser/README.md` describes the analyser, its answer format and how it is evaluated.
 
 ## What's here
 
@@ -10,7 +10,7 @@ This repo holds the system the analyser examines, a Playwright suite running aga
 - `infra/`: starts OrangeHRM and MariaDB with Docker Compose and installs OrangeHRM unattended.
 - `.github/workflows/orangehrm-suite.yml`: runs the suite, one fresh instance per run, and uploads the test report and application logs.
 - `.claude-plugin/`, `agents/`, `skills/failure-analyser/`: the analyser as a Claude Code plugin, with the scripts its skill runs.
-- `analyser/`: the scorer and the formats the analyser uses.
+- `analyser/`: the formats the analyser uses and how it is evaluated.
 
 ## Run it
 
