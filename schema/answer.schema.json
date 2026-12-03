@@ -1,0 +1,157 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://raw.githubusercontent.com/s-petrov8/why-is-my-test-red/answer-schema-v1/schema/answer.schema.json",
+    "title": "Failure analyser answer",
+    "description": "answer.json: why the tests of one CI build failed, as groups of tests that failed for one cause, each with a verdict, a confidence and evidence. Each failing test of the build is in exactly one group. The confidence rule (below 0.7 the verdict is undetermined, at or above it leaning is null) is scored, not validated: a group that breaks it counts as wrong.",
+    "type": "object",
+    "required": ["failing_build", "groups"],
+    "additionalProperties": false,
+    "properties": {
+        "failing_build": {
+            "description": "The run id of the build explained.",
+            "$ref": "#/$defs/runId"
+        },
+        "groups": {
+            "description": "One group per cause. Empty when the build failed outside the tests.",
+            "type": "array",
+            "items": { "$ref": "#/$defs/group" }
+        }
+    },
+    "$defs": {
+        "runId": {
+            "type": "integer",
+            "minimum": 1
+        },
+        "sha": {
+            "description": "A full 40-character commit sha.",
+            "type": "string",
+            "pattern": "^[0-9a-f]{40}$"
+        },
+        "verdict": {
+            "enum": [
+                "code change",
+                "test script problem",
+                "infra problem",
+                "undetermined"
+            ]
+        },
+        "group": {
+            "type": "object",
+            "required": [
+                "tests",
+                "verdict",
+                "commit",
+                "confidence",
+                "leaning",
+                "last_passed",
+                "flake",
+                "explanation",
+                "evidence"
+            ],
+            "additionalProperties": false,
+            "properties": {
+                "tests": {
+                    "description": "Canonical test ids, `<spec path> > <describe titles> > <test title>`, as analyser/failing-tests.ts prints them.",
+                    "type": "array",
+                    "minItems": 1,
+                    "uniqueItems": true,
+                    "items": { "type": "string", "pattern": " > " }
+                },
+                "verdict": { "$ref": "#/$defs/verdict" },
+                "commit": {
+                    "description": "The app commit for a code change, the test repo commit for a test script problem caused by a test commit, otherwise null.",
+                    "anyOf": [{ "$ref": "#/$defs/sha" }, { "type": "null" }]
+                },
+                "confidence": {
+                    "description": "How strongly the evidence supports the verdict and commit.",
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                },
+                "leaning": {
+                    "description": "Below the 0.7 threshold, the verdict the evidence leaned towards, with its commit if it has one; null when it leaned nowhere, and at or above the threshold.",
+                    "anyOf": [{ "$ref": "#/$defs/leaning" }, { "type": "null" }]
+                },
+                "last_passed": {
+                    "description": "The newest earlier build where the group's tests passed, or null when none was found.",
+                    "anyOf": [
+                        { "$ref": "#/$defs/lastPassed" },
+                        { "type": "null" }
+                    ]
+                },
+                "flake": {
+                    "description": "True when the group's tests both pass and fail on the same app and test code.",
+                    "type": "boolean"
+                },
+                "explanation": {
+                    "description": "Two or three plain sentences: what broke, why, and what to do.",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "evidence": {
+                    "description": "Concrete items, each with its source: a file and line, a log line with its timestamp, a commit and the changed line, a run id.",
+                    "type": "array",
+                    "minItems": 1,
+                    "items": { "type": "string", "minLength": 1 }
+                }
+            },
+            "allOf": [
+                {
+                    "if": {
+                        "properties": { "verdict": { "const": "code change" } }
+                    },
+                    "then": {
+                        "description": "a code change names its app commit",
+                        "properties": { "commit": { "$ref": "#/$defs/sha" } }
+                    }
+                },
+                {
+                    "if": {
+                        "properties": {
+                            "verdict": {
+                                "enum": ["infra problem", "undetermined"]
+                            }
+                        }
+                    },
+                    "then": {
+                        "description": "an infra problem or undetermined group has no commit; an undetermined group's leaning holds one",
+                        "properties": { "commit": { "type": "null" } }
+                    }
+                }
+            ]
+        },
+        "leaning": {
+            "type": "object",
+            "required": ["verdict", "commit"],
+            "additionalProperties": false,
+            "properties": {
+                "verdict": {
+                    "enum": [
+                        "code change",
+                        "test script problem",
+                        "infra problem"
+                    ]
+                },
+                "commit": {
+                    "anyOf": [{ "$ref": "#/$defs/sha" }, { "type": "null" }]
+                }
+            }
+        },
+        "lastPassed": {
+            "type": "object",
+            "required": ["run_id", "ohrm_sha", "test_sha"],
+            "additionalProperties": false,
+            "properties": {
+                "run_id": { "$ref": "#/$defs/runId" },
+                "ohrm_sha": {
+                    "description": "The app commit of that build; null when it ran a released image whose commit isn't recorded.",
+                    "anyOf": [{ "$ref": "#/$defs/sha" }, { "type": "null" }]
+                },
+                "test_sha": {
+                    "description": "The test repo commit of that build.",
+                    "$ref": "#/$defs/sha"
+                }
+            }
+        }
+    }
+}

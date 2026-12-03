@@ -470,12 +470,33 @@ void describe('parseCard and parseAnswer', () => {
                 groups: [{ ...rawGroup, ...groupFields }],
             })
         );
+    const refuses = (
+        groupFields: Record<string, unknown>,
+        message: RegExp
+    ): void => {
+        assert.throws(
+            () => parseAnswer(rawAnswer(groupFields), 'a.json'),
+            (error: Error) =>
+                error.message.startsWith(
+                    'a.json does not match schema/answer.schema.json:'
+                ) && message.test(error.message)
+        );
+    };
 
     void it('reads an answer group without a commit', () => {
         const parsed = parseAnswer(rawAnswer({}), 'a.json');
+        assert.equal(parsed.failing_build, '1001');
         assert.equal(parsed.groups[0].commit, null);
         assert.equal(parsed.groups[0].confidence, 0.8);
         assert.equal(parsed.groups[0].last_passed?.run_id, '1000');
+    });
+
+    void it('reads an answer with no groups', () => {
+        const parsed = parseAnswer(
+            { failing_build: 1001, groups: [] },
+            'a.json'
+        );
+        assert.deepEqual(parsed.groups, []);
     });
 
     void it('reads a group with no last passing run', () => {
@@ -483,20 +504,37 @@ void describe('parseCard and parseAnswer', () => {
         assert.equal(parsed.groups[0].last_passed, null);
     });
 
-    void it('refuses a group without last_passed', () => {
+    void it('refuses a group without one of its fields', () => {
+        for (const field of Object.keys(rawGroup)) {
+            refuses(
+                { [field]: undefined },
+                new RegExp(`groups\\[0\\]\\.${field} is missing`)
+            );
+        }
+    });
+
+    void it('refuses a field the schema does not know', () => {
+        refuses({ cause: 'x' }, /groups\[0\]\.cause is not a known field/);
+    });
+
+    void it('refuses a run id given as a string', () => {
         assert.throws(
-            () => parseAnswer(rawAnswer({ last_passed: undefined }), 'a.json'),
-            /last_passed is not an object/
+            () => parseAnswer({ failing_build: '1001', groups: [] }, 'a.json'),
+            /failing_build is "1001", not integer/
         );
     });
 
-    void it('refuses a confidence outside 0 to 1 or missing', () => {
-        for (const confidence of [-0.1, 1.5, '0.8', undefined]) {
-            assert.throws(
-                () => parseAnswer(rawAnswer({ confidence }), 'a.json'),
-                /confidence is not a number from 0 to 1/
-            );
-        }
+    void it('refuses a confidence outside 0 to 1 or not a number', () => {
+        refuses({ confidence: -0.1 }, /confidence is -0\.1, below 0/);
+        refuses({ confidence: 1.5 }, /confidence is 1\.5, above 1/);
+        refuses({ confidence: '0.8' }, /confidence is "0\.8", not number/);
+    });
+
+    void it('refuses an unknown verdict in an answer', () => {
+        refuses(
+            { verdict: 'regression' },
+            /verdict is "regression", not one of/
+        );
     });
 
     void it('reads a leaning on an undetermined group', () => {
@@ -514,49 +552,30 @@ void describe('parseCard and parseAnswer', () => {
         });
     });
 
-    void it('refuses a group without the leaning key', () => {
-        assert.throws(
-            () => parseAnswer(rawAnswer({ leaning: undefined }), 'a.json'),
-            /leaning is missing/
-        );
+    void it('refuses a commit on an undetermined or infra group', () => {
+        for (const verdict of ['undetermined', 'infra problem']) {
+            refuses(
+                { verdict, commit: SHA, confidence: 0.4 },
+                /groups\[0\]\.commit is "[0-9a-f]+", not null \(an infra problem or undetermined group has no commit/
+            );
+        }
     });
 
-    void it('refuses a commit on an undetermined group', () => {
-        assert.throws(
-            () =>
-                parseAnswer(
-                    rawAnswer({
-                        verdict: 'undetermined',
-                        commit: SHA,
-                        confidence: 0.4,
-                    }),
-                    'a.json'
-                ),
-            /undetermined group has no commit/
+    void it('refuses a code change without a full commit', () => {
+        refuses(
+            { verdict: 'code change', commit: null },
+            /commit is null, not string \(a code change names its app commit\)/
+        );
+        refuses(
+            { verdict: 'code change', commit: SHA.slice(0, 7) },
+            /commit is "0123456", which does not match/
         );
     });
 
     void it('refuses a last passing run without a test commit', () => {
-        assert.throws(
-            () =>
-                parseAnswer(
-                    rawAnswer({ last_passed: { run_id: 1000, ohrm_sha: SHA } }),
-                    'a.json'
-                ),
-            /last_passed\.test_sha is not a non-empty string/
-        );
-    });
-
-    void it('refuses a last passing run without the ohrm_sha key', () => {
-        assert.throws(
-            () =>
-                parseAnswer(
-                    rawAnswer({
-                        last_passed: { run_id: 1000, test_sha: SHA },
-                    }),
-                    'a.json'
-                ),
-            /last_passed\.ohrm_sha is missing/
+        refuses(
+            { last_passed: { run_id: 1000, ohrm_sha: SHA } },
+            /last_passed\.test_sha is missing/
         );
     });
 
@@ -571,18 +590,35 @@ void describe('parseCard and parseAnswer', () => {
     });
 
     void it('refuses an undetermined leaning', () => {
-        assert.throws(
-            () =>
-                parseAnswer(
-                    rawAnswer({
-                        verdict: 'undetermined',
-                        confidence: 0.4,
-                        leaning: { verdict: 'undetermined', commit: null },
-                    }),
-                    'a.json'
-                ),
-            /leaning\.verdict cannot be undetermined/
+        refuses(
+            {
+                verdict: 'undetermined',
+                confidence: 0.4,
+                leaning: { verdict: 'undetermined', commit: null },
+            },
+            /leaning\.verdict is "undetermined", not one of/
         );
+    });
+
+    void it('refuses a group with no tests, a repeated test or no evidence', () => {
+        refuses({ tests: [] }, /tests has 0 item\(s\), fewer than 1/);
+        refuses({ tests: [A1, A1] }, /tests\[1\] repeats/);
+        refuses({ evidence: [] }, /evidence has 0 item\(s\), fewer than 1/);
+    });
+
+    void it('lists every broken rule in one message', () => {
+        refuses(
+            { confidence: 2, flake: 'no' },
+            /confidence is 2, above 1\.\n- groups\[0\]\.flake is "no", not boolean/
+        );
+    });
+
+    void it('leaves the confidence rule to the score', () => {
+        const parsed = parseAnswer(
+            rawAnswer({ verdict: 'infra problem', confidence: 0.4 }),
+            'a.json'
+        );
+        assert.equal(parsed.groups[0].verdict, 'infra problem');
     });
 });
 
@@ -625,6 +661,9 @@ void describe('command line', () => {
                             ohrm_sha: SHA,
                             test_sha: SHA,
                         },
+                        flake: false,
+                        explanation: 'e',
+                        evidence: ['x'],
                     },
                 ],
             })
