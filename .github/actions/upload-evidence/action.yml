@@ -1,9 +1,12 @@
 # Writes why-is-my-test-red-build.json, the record of which app and test commits a build ran,
 # and uploads it with the reports and app logs as the evidence artifact the failure analyser reads.
 #
-# The artifact is named the config's artifact_prefix and the run number, and holds, from the
-# workspace root: json-report/results.json, playwright-report/, test-results/, app-logs/ and
-# why-is-my-test-red-build.json at its root.
+# The artifact is named the config's artifact_prefix and the run number, and always has this
+# layout, wherever the inputs' sources are:
+#   json-report/results.json, playwright-report/, test-results/, app-logs/ and, at the root,
+#   why-is-my-test-red-build.json.
+# The config's logs paths are paths in this layout. Reading the config needs Node 22.18 or later
+# and the analyser's config reader, analyser/config.ts, beside .github/ in the action's repo.
 name: Upload evidence
 description: Record the build's app and test commits and upload the failure analyser's evidence
 
@@ -20,12 +23,30 @@ inputs:
     app-image:
         description: The image the app ran from, recorded with its digest when the runner has it
         default: ''
+    test-repo:
+        description: The test repo's URL; on a pull request, the head repository's
+        default: ${{ github.server_url }}/${{ github.event.pull_request.head.repo.full_name || github.repository }}
+    test-sha:
+        description: The test commit that ran; on a pull request, its head commit, never the temporary merge commit
+        default: ${{ github.event.pull_request.head.sha || github.sha }}
     run:
-        description: The run number in the artifact name
-        default: '1'
+        description: The run number in the artifact name, unique per job of the build
+        required: true
     config:
         description: The failure analyser's config file
         default: .github/why-is-my-test-red.yml
+    json-report:
+        description: The Playwright JSON report, uploaded as json-report/results.json
+        default: json-report/results.json
+    html-report:
+        description: The Playwright HTML report folder, uploaded as playwright-report/
+        default: playwright-report
+    test-results:
+        description: The Playwright output folder, uploaded as test-results/
+        default: test-results
+    app-logs:
+        description: The folder of app logs, uploaded as app-logs/
+        default: app-logs
     retention-days:
         description: Days the artifact is kept
         default: '30'
@@ -33,15 +54,37 @@ inputs:
 runs:
     using: composite
     steps:
+        - name: Collect the evidence
+          id: collect
+          if: ${{ !cancelled() }}
+          shell: bash
+          env:
+              JSON_REPORT: ${{ inputs.json-report }}
+              HTML_REPORT: ${{ inputs.html-report }}
+              TEST_RESULTS: ${{ inputs.test-results }}
+              APP_LOGS: ${{ inputs.app-logs }}
+          run: |
+              set -euo pipefail
+              dir="$RUNNER_TEMP/why-is-my-test-red-evidence"
+              rm -rf "$dir"
+              mkdir -p "$dir/json-report"
+              [[ -f "$JSON_REPORT" ]] && cp "$JSON_REPORT" "$dir/json-report/results.json"
+              [[ -d "$HTML_REPORT" ]] && cp -R "$HTML_REPORT" "$dir/playwright-report"
+              [[ -d "$TEST_RESULTS" ]] && cp -R "$TEST_RESULTS" "$dir/test-results"
+              [[ -d "$APP_LOGS" ]] && cp -R "$APP_LOGS" "$dir/app-logs"
+              echo "dir=$dir" >> "$GITHUB_OUTPUT"
+
         - name: Write the build record
+          if: ${{ !cancelled() && steps.collect.outcome == 'success' }}
           shell: bash
           env:
               APP_REPO: ${{ inputs.app-repo }}
               APP_REF: ${{ inputs.app-ref }}
               APP_SHA: ${{ inputs.app-sha }}
               APP_IMAGE: ${{ inputs.app-image }}
-              TEST_REPO: ${{ github.server_url }}/${{ github.repository }}
-              TEST_SHA: ${{ github.sha }}
+              TEST_REPO: ${{ inputs.test-repo }}
+              TEST_SHA: ${{ inputs.test-sha }}
+              RECORD: ${{ steps.collect.outputs.dir }}/why-is-my-test-red-build.json
           run: |
               set -euo pipefail
               app_repo="${APP_REPO%.git}"
@@ -53,17 +96,26 @@ runs:
                   echo "::error::app-ref is required"
                   exit 1
               fi
+              if [[ ! "$TEST_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+                  echo "::error::test-sha must be a 40-character commit: $TEST_SHA"
+                  exit 1
+              fi
 
               app_sha="$APP_SHA"
+              if [[ -z "$app_sha" && "$APP_REF" =~ ^[0-9a-f]{40}$ ]]; then
+                  app_sha="$APP_REF"
+              fi
               if [[ -z "$app_sha" ]]; then
-                  if [[ "$APP_REF" =~ ^[0-9a-f]{40}$ ]]; then
-                      app_sha="$APP_REF"
-                  else
-                      # A released image names a tag; an annotated tag's commit is its peeled ^{} line.
-                      refs="$(git ls-remote --tags -- "$app_repo" "refs/tags/$APP_REF" "refs/tags/$APP_REF^{}")"
-                      app_sha="$(awk -v ref="refs/tags/$APP_REF" '$2 == ref "^{}" { peeled = $1 } $2 == ref { plain = $1 }
-                          END { print (peeled != "" ? peeled : plain) }' <<< "$refs")"
-                  fi
+                  # A released image names a tag; an annotated tag's commit is its peeled ^{} line.
+                  for attempt in 1 2 3; do
+                      if refs="$(timeout 60 git ls-remote --tags -- "$app_repo" "refs/tags/$APP_REF" "refs/tags/$APP_REF^{}")"; then
+                          app_sha="$(awk -v ref="refs/tags/$APP_REF" '$2 == ref "^{}" { peeled = $1 } $2 == ref { plain = $1 }
+                              END { print (peeled != "" ? peeled : plain) }' <<< "$refs")"
+                          break
+                      fi
+                      echo "::warning::git ls-remote of $app_repo failed, attempt $attempt of 3"
+                      sleep $((attempt * 5))
+                  done
               fi
               if [[ ! "$app_sha" =~ ^[0-9a-f]{40}$ ]]; then
                   echo "::error::No 40-character commit for $APP_REF in $app_repo; pass app-sha or a tag of app-repo as app-ref"
@@ -79,30 +131,29 @@ runs:
                   --arg app_repo "$app_repo" \
                   --arg app_ref "$APP_REF" \
                   --arg app_sha "$app_sha" \
-                  --arg test_repo "$TEST_REPO" \
+                  --arg test_repo "${TEST_REPO%.git}" \
                   --arg test_sha "$TEST_SHA" \
                   --arg app_image "$APP_IMAGE" \
                   --arg app_image_digest "$image_digest" \
-                  '$ARGS.named | with_entries(select(.value != ""))' > why-is-my-test-red-build.json
-              cat why-is-my-test-red-build.json
+                  '$ARGS.named | with_entries(select(.value != ""))' > "$RECORD"
+              cat "$RECORD"
 
         - name: Name the artifact
           id: name
-          if: ${{ !cancelled() }}
+          if: ${{ !cancelled() && steps.collect.outcome == 'success' }}
           shell: bash
           env:
               CONFIG: ${{ inputs.config }}
               RUN: ${{ inputs.run }}
+              READER: ${{ github.action_path }}/../../../analyser/config.ts
+              EVIDENCE: ${{ steps.collect.outputs.dir }}
           run: |
               set -euo pipefail
-              prefix="$(yq -r '.artifact_prefix' "$CONFIG")"
-              if [[ -z "$prefix" || "$prefix" == "null" ]]; then
-                  echo "::error::$CONFIG has no artifact_prefix"
-                  exit 1
-              fi
-              for log in $(yq -r '.logs[].path' "$CONFIG"); do
-                  [[ -e "$log" ]] || echo "::warning::$log, named in $CONFIG, is missing"
-              done
+              config="$(node "$READER" "$CONFIG")"
+              prefix="$(jq -r '.artifact_prefix' <<< "$config")"
+              while IFS= read -r log; do
+                  [[ -e "$EVIDENCE/$log" ]] || echo "::warning::$log, named in $CONFIG, is missing"
+              done < <(jq -r '.logs[].path' <<< "$config")
               echo "value=$prefix$RUN" >> "$GITHUB_OUTPUT"
 
         - name: Upload evidence
@@ -110,10 +161,5 @@ runs:
           uses: actions/upload-artifact@v7
           with:
               name: ${{ steps.name.outputs.value }}
-              path: |
-                  json-report/
-                  playwright-report/
-                  test-results/
-                  app-logs/
-                  why-is-my-test-red-build.json
+              path: ${{ steps.collect.outputs.dir }}/
               retention-days: ${{ inputs.retention-days }}

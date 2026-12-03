@@ -144,7 +144,10 @@ jobs:
 
             # The run API does not expose dispatch inputs, so the build record names the app that ran.
             # A source build records the image's source and revision labels; a released image
-            # records its upstream release tag, which the action resolves to its commit.
+            # records its upstream release tag, which the action resolves to its commit. The image
+            # tag <version> is built from the Dockerfile at git tag v<version>: its OHRM_VERSION and
+            # OHRM_MD5 match that file, it installs that tag's release zip, and a patch release
+            # gets its own image tag. The zip's own commit is not labelled in the image.
             - name: Upload evidence
               if: ${{ !cancelled() }}
               uses: ./.github/actions/upload-evidence

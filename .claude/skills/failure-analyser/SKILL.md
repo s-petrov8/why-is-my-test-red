@@ -56,7 +56,7 @@ timeout 180 gh run download "$FAILING" -R "$TEST_REPO" -D evidence/failing
 
 Network commands can hang. Run every `gh run download`, `git clone` and `git fetch` under `timeout 180`, as here; if one times out, delete what it left and run it once more. In zsh, a `:` right after `$name` starts a modifier, so `git show $C:src/x.php` breaks: write `${C}:src/x.php`.
 
-Each run of a build is one artifact, `evidence/failing/<artifact_prefix>N/` (the prefix is in the config, step 2), with `json-report/results.json`, `playwright-report/`, `test-results/`, `app-logs/` and the build record, step 2. A run without `json-report/` ran no tests: read its job log with `gh run view "$FAILING" -R "$TEST_REPO" --log-failed` to see which step failed. A run with no artifact at all was cancelled or timed out before the upload: read its conclusion in the `jobs` of `run-failing.json`.
+Each run of a build is one artifact, `evidence/failing/<artifact_prefix>N/` (the prefix is in the config, step 2), with `json-report/results.json`, `playwright-report/`, `test-results/`, `app-logs/` and the build record, step 2. A run without `json-report/` ran no tests: read its job log with `gh run view "$FAILING" -R "$TEST_REPO" --log-failed` to see which step failed. A run with no artifact at all was cancelled or timed out before the upload: read its conclusion in the `jobs` of `run-failing.json`. A failed build with no failing test failed outside the tests: read `--log-failed`, write `answer.json` with empty `groups` and name the failed step in `reasoning.md`.
 
 ### 2. Read which code the failing build ran
 
@@ -67,10 +67,10 @@ An older build has `app-logs/build-info.json` instead, with `ohrm_repo`, `ohrm_r
 When a build has neither file, take `test_sha` from its `headSha`, and the app repo, ref and version from its job log:
 
 ```bash
-gh run view <run id> -R "$TEST_REPO" --log | grep -E 'OHRM_(REF|REPO|VERSION):|Cloning |Resolved ' | sort -u
+gh run view <run id> -R "$TEST_REPO" --log | grep -E 'APP_(REPO|REF|SHA):|OHRM_(REF|REPO|VERSION):|Cloning |Resolved ' | sort -u
 ```
 
-No `OHRM_REF` in the log means the build ran the released image for `OHRM_VERSION`: take the matching tag. An `OHRM_REF` that is a tag or a branch names what was built but doesn't pin the commit. A comparison with a build that has no record is always weaker, unless its `OHRM_REF` is a full 40-character sha; say so in the evidence and lower the confidence.
+`APP_SHA` holds the app commit only when it is a full sha; otherwise read `APP_REF` like `OHRM_REF`. No `OHRM_REF` in the log means the build ran the released image for `OHRM_VERSION`: take the matching tag. An `OHRM_REF` that is a tag or a branch names what was built but doesn't pin the commit. A comparison with a build that has no record is always weaker, unless its `OHRM_REF` is a full 40-character sha; say so in the evidence and lower the confidence.
 
 Then clone the test repo and read its config as it was at the failing build's `test_sha`, so an old build is read with the config it ran with. When that commit has no config, because it predates the file or can't be fetched, use the config on the test repo's default branch, which the clone has checked out:
 
@@ -157,7 +157,7 @@ timeout 180 git -C repos/app fetch --quiet origin <run app commit> <failing app 
 git -C repos/app merge-base --is-ancestor <run app commit> <failing app commit> && echo app-ok
 ```
 
-Clone `repos/app` once and reuse it. After its first fetch, check out the failing app commit once, with `timeout 180 git -C repos/app checkout --quiet <failing app commit>`. Read and search the app code in that checkout, with `grep -rn` and `sed`. The clone has no file contents until they're needed, so `git grep <commit>` or a loop of `git show <commit>:<path>` downloads files one at a time and stalls for minutes; `git diff`, `git log -p` and `git checkout` download in one batch. If a run's app commit comes from another app repo, add that repo as a second remote and fetch from it. An older build on the released image, with no `ohrm_sha` in its `build-info.json`, takes its app commit from the release tag, `git -C repos/app rev-parse "v<ohrm_version>^{commit}"`. The clone carries the tags. Use the tag, never a branch of the same name, such as `5.9`, which moves. A fork keeps upstream's tags; if one is missing, fetch it from an `upstream` remote.
+Clone `repos/app` once and reuse it. After its first fetch, check out the failing app commit once, with `timeout 180 git -C repos/app checkout --quiet <failing app commit>`. Read and search the app code in that checkout, with `grep -rn` and `sed`. The clone has no file contents until they're needed, so `git grep <commit>` or a loop of `git show <commit>:<path>` downloads files one at a time and stalls for minutes; `git diff`, `git log -p` and `git checkout` download in one batch. If a run's app commit comes from another app repo, compared without a trailing `.git`, add that repo as a second remote and fetch from it. An older build on the released image, with no `ohrm_sha` in its `build-info.json`, takes its app commit from the release tag, `git -C repos/app rev-parse "v<ohrm_version>^{commit}"`. The clone carries the tags. Use the tag, never a branch of the same name, such as `5.9`, which moves. A fork keeps upstream's tags; if one is missing, fetch it from an `upstream` remote.
 
 A run fails the check when a commit doesn't resolve, or when its app ref is a branch or tag name with no pinned commit (a run with no record, as in step 2): a name resolves to its tip today, not to what that run built. Skip a run that fails either check, for every test, and keep walking; it still counts towards the 30.
 
