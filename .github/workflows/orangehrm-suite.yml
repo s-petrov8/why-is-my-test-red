@@ -122,37 +122,6 @@ jobs:
             - name: Start OrangeHRM
               run: infra/start-orangehrm.sh
 
-            # The run API does not expose dispatch inputs, so this file is the record of which app ran.
-            # It runs after the start, so the app container's image is pulled and can be inspected.
-            # A source build records its repository and commit; the image path records the tag
-            # input and the pulled image's digest.
-            - name: Record build info
-              if: ${{ !cancelled() }}
-              env:
-                  REQUESTED_REPO: ${{ inputs.ohrm_ref != '' && inputs.ohrm_repo || '' }}
-                  REQUESTED_REF: ${{ inputs.ohrm_ref }}
-                  REQUESTED_VERSION: ${{ inputs.ohrm_ref == '' && inputs.ohrm_version || '' }}
-              run: |
-                  image=""
-                  image_digest=""
-                  container="$(docker compose -f infra/docker-compose.yml ps --all --quiet app 2>/dev/null || true)"
-                  if [[ -n "$container" ]]; then
-                      image="$(docker inspect --format '{{ .Config.Image }}' "$container")"
-                      image_id="$(docker inspect --format '{{ .Image }}' "$container")"
-                      image_digest="$(docker image inspect --format '{{ join .RepoDigests " " }}' "$image_id")"
-                  fi
-                  mkdir -p app-logs
-                  jq -n \
-                      --arg ohrm_repo "${OHRM_SOURCE_REPO:-$REQUESTED_REPO}" \
-                      --arg ohrm_ref "$REQUESTED_REF" \
-                      --arg ohrm_sha "${OHRM_SHA:-}" \
-                      --arg ohrm_version "$REQUESTED_VERSION" \
-                      --arg ohrm_image "$image" \
-                      --arg ohrm_image_digest "$image_digest" \
-                      --arg test_sha "$GITHUB_SHA" \
-                      '$ARGS.named' > app-logs/build-info.json
-                  cat app-logs/build-info.json
-
             - name: Prepare runner
               env:
                   RUNNER_PREP: ${{ inputs.runner_prep }}
@@ -173,14 +142,15 @@ jobs:
                   docker compose logs --timestamps --no-color > ../app-logs/containers.log || true
                   docker compose cp app:/var/www/html/src/log ../app-logs/orangehrm || true
 
+            # The run API does not expose dispatch inputs, so the build record names the app that ran.
+            # A source build records the image's source and revision labels; a released image
+            # records its upstream release tag, which the action resolves to its commit.
             - name: Upload evidence
               if: ${{ !cancelled() }}
-              uses: actions/upload-artifact@v7
+              uses: ./.github/actions/upload-evidence
               with:
-                  name: evidence-run-${{ matrix.run }}
-                  path: |
-                      json-report/
-                      playwright-report/
-                      test-results/
-                      app-logs/
-                  retention-days: 30
+                  app-repo: ${{ inputs.ohrm_ref != '' && (env.OHRM_SOURCE_REPO || inputs.ohrm_repo) || 'https://github.com/orangehrm/orangehrm' }}
+                  app-ref: ${{ inputs.ohrm_ref != '' && inputs.ohrm_ref || format('v{0}', inputs.ohrm_version) }}
+                  app-sha: ${{ env.OHRM_SHA }}
+                  app-image: ${{ env.OHRM_IMAGE || format('orangehrm/orangehrm:{0}', inputs.ohrm_version) }}
+                  run: ${{ matrix.run }}

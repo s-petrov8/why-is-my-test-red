@@ -34,16 +34,16 @@ The test repo's `.github/why-is-my-test-red.yml` tells the analyser where things
 
 The analyser reads the config at the failing build's test commit, so an old build is read with the config it had. A test commit older than the file is read with the config on the default branch.
 
-It reads the app repo URL and the app commit from the failing build's `app-logs/build-info.json`. For each failing test it finds the last earlier build on the failing build's line of history where that test passed, by walking up to 30 earlier runs of the workflow, newest first, and compares the code of the two builds. Different tests can have different last passing builds.
+It reads the app repo URL and the app commit from the failing build's `why-is-my-test-red-build.json`. For each failing test it finds the last earlier build on the failing build's line of history where that test passed, by walking up to 30 earlier runs of the workflow, newest first, and compares the code of the two builds. Different tests can have different last passing builds.
 
-Each build uploads one artifact per run, `evidence-run-N`, with:
+Each build uploads one artifact per run, `evidence-run-N`, through `.github/actions/upload-evidence`, with:
 
 - `json-report/results.json`: the Playwright JSON report.
 - `playwright-report/`: the HTML report, with traces.
 - `test-results/`: per failing test, its error context, screenshot, video and trace.
 - `app-logs/containers.log`: the app and database container logs, with timestamps.
 - `app-logs/orangehrm/`: OrangeHRM's own logs.
-- `app-logs/build-info.json`: which code ran, with `ohrm_repo`, `ohrm_ref`, `ohrm_sha`, `ohrm_version` and `test_sha`. A build from an image tag has empty `ohrm_repo`, `ohrm_ref` and `ohrm_sha`. When the file is missing, the run's log and `gh run view <id> --json headSha` give most of the same facts, but the comparison is weaker: the log records the app ref, which pins the commit only when it is a full sha.
+- `why-is-my-test-red-build.json`, at the root: which code ran, with `app_repo`, `app_ref`, `app_sha`, `test_repo` and `test_sha`, both commits pinned. A build from a released image records its release tag as `app_ref` and the tag's commit as `app_sha`. An older build has `app-logs/build-info.json` instead, with `ohrm_repo`, `ohrm_ref`, `ohrm_sha`, `ohrm_version` and `test_sha`, and empty `ohrm_repo`, `ohrm_ref` and `ohrm_sha` for an image tag. When both files are missing, the run's log and `gh run view <id> --json headSha` give most of the same facts, but the comparison is weaker: the log records the app ref, which pins the commit only when it is a full sha.
 
 ## Test ids
 
