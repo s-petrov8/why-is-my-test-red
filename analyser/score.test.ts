@@ -239,6 +239,50 @@ void describe('score: the confidence rule', () => {
     });
 });
 
+void describe('score: invalid answers', () => {
+    const invalid: Answer = {
+        failing_build: BUILD,
+        groups: [],
+        invalid: ['groups[0].flake is missing.'],
+    };
+
+    void it('counts every fault of an invalid answer as wrong', () => {
+        const result = score([card()], [invalid]);
+        assert.equal(result.faults[0].found, false);
+        assert.equal(result.faults[0].reason, 'invalid answer');
+        assert.deepEqual(result.invalidAnswers, [
+            { failingBuild: BUILD, errors: ['groups[0].flake is missing.'] },
+        ]);
+    });
+
+    void it('still scores the other builds', () => {
+        const other = card({
+            fault_id: 'f02',
+            failing_build: { run_id: '1002' },
+        });
+        const result = score(
+            [card(), other],
+            [invalid, answer([group()], '1002')]
+        );
+        assert.deepEqual(
+            result.faults.map((f) => [f.faultId, f.found, f.reason]),
+            [
+                ['f01', false, 'invalid answer'],
+                ['f02', true, null],
+            ]
+        );
+    });
+
+    void it('lists the errors of each invalid answer in the report', () => {
+        const report = renderReport(score([card()], [invalid]));
+        assert.match(report, /Wrong: 1\./);
+        assert.match(
+            report,
+            /## Answers that don't match schema\/answer\.schema\.json\n\nEach counts as wrong for every fault of its build\.\n\n1001:\n\n- groups\[0\]\.flake is missing\./
+        );
+    });
+});
+
 void describe('score: commit prefixes', () => {
     void it('accepts a prefix of 7 or more characters', () => {
         assert.equal(commitMatches(SHA.slice(0, 7), SHA), true);
@@ -466,6 +510,7 @@ void describe('parseCard and parseAnswer', () => {
     const rawAnswer = (groupFields: Record<string, unknown>): unknown =>
         JSON.parse(
             JSON.stringify({
+                schema_version: 1,
                 failing_build: 1001,
                 groups: [{ ...rawGroup, ...groupFields }],
             })
@@ -474,13 +519,9 @@ void describe('parseCard and parseAnswer', () => {
         groupFields: Record<string, unknown>,
         message: RegExp
     ): void => {
-        assert.throws(
-            () => parseAnswer(rawAnswer(groupFields), 'a.json'),
-            (error: Error) =>
-                error.message.startsWith(
-                    'a.json does not match schema/answer.schema.json:'
-                ) && message.test(error.message)
-        );
+        const parsed = parseAnswer(rawAnswer(groupFields), 'a.json');
+        assert.deepEqual(parsed.groups, []);
+        assert.match((parsed.invalid ?? []).join('\n'), message);
     };
 
     void it('reads an answer group without a commit', () => {
@@ -517,10 +558,47 @@ void describe('parseCard and parseAnswer', () => {
         refuses({ cause: 'x' }, /groups\[0\]\.cause is not a known field/);
     });
 
-    void it('refuses a run id given as a string', () => {
-        assert.throws(
-            () => parseAnswer({ failing_build: '1001', groups: [] }, 'a.json'),
+    void it('refuses a run id given as a string, keeping it as the build', () => {
+        const parsed = parseAnswer(
+            { failing_build: '1001', groups: [] },
+            'a.json'
+        );
+        assert.equal(parsed.failing_build, '1001');
+        assert.match(
+            (parsed.invalid ?? []).join('\n'),
             /failing_build is "1001", not integer/
+        );
+    });
+
+    void it('reads an answer written before schema_version as version 1', () => {
+        const parsed = parseAnswer(
+            { failing_build: 1001, groups: [rawGroup] },
+            'a.json'
+        );
+        assert.equal(parsed.invalid, undefined);
+        assert.equal(parsed.groups.length, 1);
+    });
+
+    void it('refuses another schema_version', () => {
+        const parsed = parseAnswer(
+            { schema_version: 2, failing_build: 1001, groups: [] },
+            'a.json'
+        );
+        assert.deepEqual(parsed.invalid, [
+            'schema_version is 2; this checker validates version 1.',
+        ]);
+    });
+
+    void it('takes the failing build of an invalid answer from the file name', () => {
+        const parsed = parseAnswer({ groups: 'none' }, 'answers/1002.json');
+        assert.equal(parsed.failing_build, '1002');
+        assert.match(
+            (parsed.invalid ?? []).join('\n'),
+            /failing_build is missing/
+        );
+        assert.throws(
+            () => parseAnswer({ groups: 'none' }, 'answers/a.json'),
+            /neither the answer nor the file name has a failing build/
         );
     });
 
@@ -609,7 +687,7 @@ void describe('parseCard and parseAnswer', () => {
     void it('lists every broken rule in one message', () => {
         refuses(
             { confidence: 2, flake: 'no' },
-            /confidence is 2, above 1\.\n- groups\[0\]\.flake is "no", not boolean/
+            /confidence is 2, above 1\.\ngroups\[0\]\.flake is "no", not boolean/
         );
     });
 
@@ -677,6 +755,51 @@ void describe('command line', () => {
         assert.equal(run.status, 0, run.stderr);
         assert.match(run.stdout, /Found: 1\./);
         assert.equal(readFileSync(output, 'utf8'), run.stdout);
+        rmSync(root, { recursive: true, force: true });
+    });
+
+    void it('scores an invalid or unreadable answer as wrong and goes on', () => {
+        const root = mkdtempSync(path.join(tmpdir(), 'score-'));
+        const cardsDir = path.join(root, 'cards');
+        const answersDir = path.join(root, 'answers');
+        mkdirSync(cardsDir);
+        mkdirSync(answersDir);
+        for (const [id, build] of [
+            ['f01', 1001],
+            ['f02', 1002],
+        ] as const) {
+            writeFileSync(
+                path.join(cardsDir, `${id}.json`),
+                JSON.stringify({
+                    fault_id: id,
+                    verdict: 'code change',
+                    commit: SHA,
+                    failing_build: { run_id: build },
+                    failing_tests: [A1],
+                    flake_tests: [],
+                })
+            );
+        }
+        writeFileSync(
+            path.join(answersDir, '1001.json'),
+            JSON.stringify({ failing_build: 1001, groups: [{ tests: [A1] }] })
+        );
+        writeFileSync(path.join(answersDir, '1002.json'), '{ not json');
+        const run = spawnSync(
+            process.execPath,
+            [script, cardsDir, answersDir],
+            {
+                encoding: 'utf8',
+            }
+        );
+        assert.equal(run.status, 0, run.stderr);
+        assert.match(run.stdout, /Found: 0\. Wrong: 2\./);
+        assert.match(
+            run.stdout,
+            /\| f01 \| 1001 \| not found \| invalid answer \|/
+        );
+        assert.match(run.stdout, /groups\[0\]\.verdict is missing/);
+        assert.match(run.stdout, /1002:\n\n- not valid JSON/);
         rmSync(root, { recursive: true, force: true });
     });
 

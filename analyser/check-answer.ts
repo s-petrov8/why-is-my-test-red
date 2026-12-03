@@ -6,13 +6,23 @@
  */
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
-import { validate } from './json-schema.ts';
+import { compileSchema } from './json-schema.ts';
 
 /** The answer.json contract, from the repo root. */
 export const ANSWER_SCHEMA_FILE = 'schema/answer.schema.json';
 
-const ANSWER_SCHEMA: unknown = JSON.parse(
-    readFileSync(new URL(`../${ANSWER_SCHEMA_FILE}`, import.meta.url), 'utf8')
+/** The contract version this checker validates, the schema's `schema_version`. */
+export const ANSWER_SCHEMA_VERSION = 1;
+
+// Compiled at load, so a schema with a keyword the validator doesn't check
+// fails every run, whatever the answer.
+const validateAnswer = compileSchema(
+    JSON.parse(
+        readFileSync(
+            new URL(`../${ANSWER_SCHEMA_FILE}`, import.meta.url),
+            'utf8'
+        )
+    )
 );
 
 /**
@@ -21,7 +31,20 @@ const ANSWER_SCHEMA: unknown = JSON.parse(
  * @returns one message per broken rule; empty when the answer matches
  */
 export function answerErrors(value: unknown): string[] {
-    return validate(ANSWER_SCHEMA, value);
+    if (
+        isRecord(value) &&
+        Object.hasOwn(value, 'schema_version') &&
+        value.schema_version !== ANSWER_SCHEMA_VERSION
+    ) {
+        return [
+            `schema_version is ${JSON.stringify(value.schema_version)}; this checker validates version ${ANSWER_SCHEMA_VERSION}.`,
+        ];
+    }
+    return validateAnswer(value);
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+    return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 /**

@@ -70,19 +70,23 @@ The mutator and the analyser both use it, so their ids always match.
 
 ## Analyser answer
 
-One JSON file per failing build, `answer.json` in the analyser's working folder. Its contract is the JSON Schema (draft 2020-12) at `schema/answer.schema.json`: the skill writes to it, and the scorer validates every answer against it. The schema's `$id` is its raw URL on the tag `answer-schema-v1`, `https://raw.githubusercontent.com/s-petrov8/why-is-my-test-red/answer-schema-v1/schema/answer.schema.json`, so a scorer in another repo pins that version. A change that refuses an answer the previous version accepted takes the next tag, such as `answer-schema-v2`, in the `$id` and on the commit that makes it.
+One JSON file per failing build, `answer.json` in the analyser's working folder. Its contract is the JSON Schema (draft 2020-12) at `schema/answer.schema.json`: the skill writes to it, and the scorer validates every answer against it. Two things version it:
+
+- `$id` is the schema's raw URL on the first release that shipped this exact contract, `https://raw.githubusercontent.com/s-petrov8/why-is-my-test-red/v0.1.0/schema/answer.schema.json`. A later release that leaves the schema unchanged keeps that `$id`; a release that changes it moves `$id` to its own tag in the same commit. The URL resolves once `v0.1.0` is tagged. A scorer in another repo keeps a copy of the file pinned to that release.
+- `schema_version`, a required field of every answer, is the contract's own version, `1`. It goes up only when a change refuses an answer the previous version accepted; a new optional field keeps it. A checker for one version refuses an answer of another with one clear message.
 
 ```bash
 node analyser/check-answer.ts answer.json
 ```
 
-prints that the answer matches, or exits 1 with one line per broken rule, each naming where in the answer it broke. `json-schema.ts` supports only the keywords the schema uses and refuses a schema with any other, so no rule is skipped.
+prints that the answer matches, or exits 1 with one line per broken rule, each naming where in the answer it broke. `json-schema.ts` supports only the keywords the schema uses. It walks the whole schema once, when `check-answer.ts` loads, and refuses any other keyword anywhere in it, so no rule is skipped for an answer that happens not to reach it.
 
 The shape:
 
 ```json
 {
-    "failing_build": 0,
+    "schema_version": 1,
+    "failing_build": <failing run id>,
     "groups": [
         {
             "tests": ["<test id>"],
@@ -91,7 +95,7 @@ The shape:
             "confidence": 0.9,
             "leaning": null,
             "last_passed": {
-                "run_id": 0,
+                "run_id": <last passing run id>,
                 "ohrm_sha": "<full sha>",
                 "test_sha": "<full sha>"
             },
@@ -103,6 +107,7 @@ The shape:
 }
 ```
 
+- `schema_version`: `1`.
 - `failing_build`: the run id of the build explained, as a number.
 - `groups`: every failing test of the failing build, each in exactly one group. A group holds the tests that failed for one cause.
 - `verdict`: `code change`, `test script problem`, `infra problem` or `undetermined`.
@@ -161,13 +166,14 @@ A fault is **found** when one group holds exactly the card's failing tests, no m
 Otherwise the row gives the first reason that applies:
 
 - `no answer`: no answer has the card's failing build.
+- `invalid answer`: the answer for the card's failing build isn't JSON or doesn't match the answer schema.
 - `tests split across groups`: the fault's tests are in more than one group, whether or not some are also in no group.
 - `tests missing`: some of the fault's tests are in no group.
 - `extra tests in the group`: the group also holds a test from another cause.
 - `breaks confidence rule`: the group says a verdict other than `undetermined` at a confidence below 0.7, or has a `leaning` at 0.7 or above. Such a group is invalid, and the scorer's `CONFIDENCE_THRESHOLD` matches the skill's.
 - `undetermined`: the group's verdict is undetermined. It counts as not found, but apart from wrong answers.
 - `wrong verdict`: the group's verdict differs from the card's.
-- `wrong commit`: a code change group names no commit, or a different one.
+- `wrong commit`: a code change group names a different commit.
 
 **The known flake** is the `AND semantics` test in `tests/app/api/employeeSearch.spec.ts`. When a card lists it in `flake_tests`, it failed in that build and must be its own group with verdict `test script problem`. The report shows that row with the same reasons, but it is not a fault and is not counted in the totals. It is never one of a fault's tests, so a fault group that also holds it has extra tests.
 
@@ -181,4 +187,4 @@ Beside each fault the report prints the confidence of the groups holding its tes
 node analyser/score.ts <cards-dir> <answers-dir> [output.md]
 ```
 
-It reads every `*.json` file in the two folders, prints the markdown report and, given a third argument, also writes it to that file. A malformed card, such as one with the flake in `failing_tests` or another test in `flake_tests`, an answer that doesn't match the answer schema, or two answers for one build, stops it with exit code 2 and a message naming the file and, for an answer, every broken rule.
+It reads every `*.json` file in the two folders, prints the markdown report and, given a third argument, also writes it to that file. An answer that isn't JSON or doesn't match the answer schema counts as wrong, reason `invalid answer`, for every fault of its build, and the report lists its errors; scoring goes on with the other answers. Its build comes from its `failing_build` or, failing that, its file name. An answer without `schema_version`, written before the field existed, is read as version 1. A malformed card, such as one with the flake in `failing_tests` or another test in `flake_tests`, an invalid answer with no build in it or its file name, or two answers for one build, stops the scorer with exit code 2 and a message naming the file.

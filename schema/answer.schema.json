@@ -1,12 +1,16 @@
 {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
-    "$id": "https://raw.githubusercontent.com/s-petrov8/why-is-my-test-red/answer-schema-v1/schema/answer.schema.json",
+    "$id": "https://raw.githubusercontent.com/s-petrov8/why-is-my-test-red/v0.1.0/schema/answer.schema.json",
     "title": "Failure analyser answer",
     "description": "answer.json: why the tests of one CI build failed, as groups of tests that failed for one cause, each with a verdict, a confidence and evidence. Each failing test of the build is in exactly one group. The confidence rule (below 0.7 the verdict is undetermined, at or above it leaning is null) is scored, not validated: a group that breaks it counts as wrong.",
     "type": "object",
-    "required": ["failing_build", "groups"],
+    "required": ["schema_version", "failing_build", "groups"],
     "additionalProperties": false,
     "properties": {
+        "schema_version": {
+            "description": "The version of this contract the answer follows. It goes up only when a change refuses an answer the previous version accepted.",
+            "const": 1
+        },
         "failing_build": {
             "description": "The run id of the build explained.",
             "$ref": "#/$defs/runId"
@@ -84,7 +88,7 @@
                     "type": "boolean"
                 },
                 "explanation": {
-                    "description": "Two or three plain sentences: what broke, why, and what to do.",
+                    "description": "Two or three plain sentences, for a developer who has not seen the build: what broke, why, and what to do.",
                     "type": "string",
                     "minLength": 1
                 },

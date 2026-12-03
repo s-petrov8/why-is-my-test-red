@@ -224,7 +224,8 @@ Set `flake: true` when a test both passed and failed on the same app and test co
 
 ```json
 {
-    "failing_build": 0,
+    "schema_version": 1,
+    "failing_build": <failing run id>,
     "groups": [
         {
             "tests": ["<test id>"],
@@ -233,7 +234,7 @@ Set `flake: true` when a test both passed and failed on the same app and test co
             "confidence": 0.9,
             "leaning": null,
             "last_passed": {
-                "run_id": 0,
+                "run_id": <last passing run id>,
                 "ohrm_sha": "<full sha>",
                 "test_sha": "<full sha>"
             },
@@ -250,9 +251,12 @@ Set `flake: true` when a test both passed and failed on the same app and test co
 }
 ```
 
+- `schema_version` is `1`, the version of the schema this answer follows.
+- `failing_build` and `last_passed.run_id` are run ids, as numbers.
 - `commit` is the full app sha for a code change, the test repo sha for a test script problem caused by a test commit, and `null` otherwise, including below `CONFIDENCE_THRESHOLD`.
 - `leaning` is `{ "verdict": "...", "commit": "<full sha or null>" }` below `CONFIDENCE_THRESHOLD`, otherwise `null`.
 - `last_passed` is the run where the group's tests last passed, with its app and test commits. `test_sha` is always set; `ohrm_sha` is the app commit, `null` when that run recorded only an image tag. When the group's tests passed last in different runs, use the newest by creation time, since one commit that broke them all came after it. That holds only while the newer run also ran newer code: when the runs' commits aren't in ancestor order, say so in the evidence and lower the confidence. When no passing run was found, use `null`.
+- `explanation` is plain words for a developer who has not seen the build.
 - `evidence` lists concrete items, each with its source: a file and line, a log line with its timestamp, a commit and the changed line, a run id. Say when a comparison is weaker, such as a run with no record or an unresolvable commit. Give one line, `run <id>: <test> passed on app <sha>, test <sha>`, for each test whose own last pass differs from `last_passed`.
 
 Check before you finish: `node repos/tests/analyser/check-answer.ts answer.json` passes (fix each rule it names and run it again), every failing test of the failing build in exactly one group, every id copied exactly from the lister, and `confidence` consistent with `verdict` and `leaning`.

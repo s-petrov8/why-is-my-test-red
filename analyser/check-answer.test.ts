@@ -37,13 +37,18 @@ void describe('check-answer command line', () => {
     };
 
     void it('exits 0 for an answer that matches the schema', () => {
-        const run = check({ failing_build: 1001, groups: [group] });
+        const run = check({
+            schema_version: 1,
+            failing_build: 1001,
+            groups: [group],
+        });
         assert.equal(run.status, 0, run.output);
         assert.match(run.output, /matches schema\/answer\.schema\.json/);
     });
 
     void it('exits 1 and names each broken rule', () => {
         const run = check({
+            schema_version: 1,
             failing_build: 1001,
             groups: [{ ...group, verdict: 'regression' }],
         });
@@ -51,6 +56,22 @@ void describe('check-answer command line', () => {
         assert.match(
             run.output,
             /does not match schema\/answer\.schema\.json:\n- groups\[0\]\.verdict is "regression", not one of/
+        );
+    });
+
+    void it('refuses an answer without schema_version or with another', () => {
+        const missing = check({ failing_build: 1001, groups: [group] });
+        assert.equal(missing.status, 1);
+        assert.match(missing.output, /- schema_version is missing\./);
+        const other = check({
+            schema_version: 2,
+            failing_build: 1001,
+            groups: [group],
+        });
+        assert.equal(other.status, 1);
+        assert.match(
+            other.output,
+            /- schema_version is 2; this checker validates version 1\./
         );
     });
 

@@ -1,7 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { validate } from './json-schema.ts';
+import { compileSchema, validate } from './json-schema.ts';
 import { ANSWER_SCHEMA_FILE } from './check-answer.ts';
 
 void describe('validate', () => {
@@ -24,6 +24,78 @@ void describe('validate', () => {
             () => validate({ type: 'string', maxLength: 3 }, 'abc'),
             /unsupported keyword maxLength/
         );
+    });
+
+    void it('refuses an unsupported keyword wherever it is, before any value', () => {
+        const schemas: [string, Record<string, unknown>][] = [
+            [
+                'a property the value lacks',
+                { properties: { a: { format: 'email' } } },
+            ],
+            ['a then whose if fails', { if: { const: 1 }, then: { not: {} } }],
+            ['the items of an empty list', { items: { oneOf: [] } }],
+            ['an unused $defs entry', { $defs: { unused: { else: {} } } }],
+        ];
+        for (const [where, schema] of schemas) {
+            assert.throws(
+                () => compileSchema(schema),
+                /unsupported keyword/,
+                where
+            );
+        }
+    });
+
+    void it('refuses a then without an if, and an if without a then', () => {
+        for (const schema of [{ then: {} }, { if: {} }]) {
+            assert.throws(
+                () => compileSchema(schema),
+                /has if or then without the other/
+            );
+        }
+    });
+
+    void it('applies then only when if holds', () => {
+        const conditional = {
+            if: { const: 1 },
+            then: { description: 'never', type: 'string' },
+        };
+        assert.deepEqual(validate(conditional, 2), []);
+        assert.deepEqual(validate(conditional, 1), [
+            'the answer is 1, not string (never).',
+        ]);
+    });
+
+    void it('checks every item of a list and accepts an empty one', () => {
+        const list = { type: 'array', items: { type: 'string' } };
+        assert.deepEqual(validate(list, []), []);
+        assert.deepEqual(validate(list, ['a', 2]), ['[1] is 2, not string.']);
+    });
+
+    void it('names a missing required property', () => {
+        const object = {
+            type: 'object',
+            required: ['a', 'b'],
+            properties: { a: {}, b: {} },
+        };
+        assert.deepEqual(validate(object, { a: 1 }), ['b is missing.']);
+    });
+
+    void it('reads only own keys, never Object.prototype', () => {
+        const closed = {
+            type: 'object',
+            additionalProperties: false,
+            properties: { a: {} },
+        };
+        const withPrototypeNames = JSON.parse(
+            '{"a": 1, "constructor": 1, "toString": 1}'
+        ) as unknown;
+        assert.deepEqual(validate(closed, withPrototypeNames), [
+            'constructor is not a known field.',
+            'toString is not a known field.',
+        ]);
+        assert.deepEqual(validate({ required: ['toString'] }, {}), [
+            'toString is missing.',
+        ]);
     });
 
     void it('refuses a $ref that does not resolve', () => {
@@ -56,7 +128,7 @@ void describe('the answer schema', () => {
         )
     ) as Record<string, unknown>;
 
-    void it('is draft 2020-12 with an $id on a tag of this repo', () => {
+    void it('is draft 2020-12 with an $id on a release tag of this repo', () => {
         assert.equal(
             answerSchema.$schema,
             'https://json-schema.org/draft/2020-12/schema'
@@ -64,7 +136,7 @@ void describe('the answer schema', () => {
         assert.match(
             String(answerSchema.$id),
             new RegExp(
-                `^https://raw\\.githubusercontent\\.com/s-petrov8/why-is-my-test-red/answer-schema-v\\d+/${ANSWER_SCHEMA_FILE}$`
+                `^https://raw\\.githubusercontent\\.com/s-petrov8/why-is-my-test-red/v\\d+\\.\\d+\\.\\d+/${ANSWER_SCHEMA_FILE}$`
             )
         );
     });
@@ -83,7 +155,11 @@ void describe('the answer schema', () => {
             evidence: ['x'],
         };
         assert.deepEqual(
-            validate(answerSchema, { failing_build: 2, groups: [group] }),
+            validate(answerSchema, {
+                schema_version: 1,
+                failing_build: 2,
+                groups: [group],
+            }),
             []
         );
     });

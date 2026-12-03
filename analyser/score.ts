@@ -8,7 +8,7 @@ import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { ID_SEPARATOR } from './failing-tests.ts';
-import { assertAnswer } from './check-answer.ts';
+import { ANSWER_SCHEMA_FILE, answerErrors } from './check-answer.ts';
 
 export const VERDICTS = [
     'code change',
@@ -64,10 +64,16 @@ export interface Group {
 export interface Answer {
     failing_build: string;
     groups: Group[];
+    /**
+     * Set when the answer doesn't match the answer schema: how it breaks it.
+     * Such an answer has no groups and counts as wrong for its build.
+     */
+    invalid?: string[];
 }
 
 /** An answer.json that matches the schema, before run ids become strings. */
 interface RawAnswer {
+    schema_version: number;
     failing_build: number;
     groups: (Omit<Group, 'last_passed'> & {
         last_passed: (Omit<LastPassed, 'run_id'> & { run_id: number }) | null;
@@ -82,7 +88,8 @@ export type Reason =
     | 'undetermined'
     | 'wrong verdict'
     | 'wrong commit'
-    | 'breaks confidence rule';
+    | 'breaks confidence rule'
+    | 'invalid answer';
 
 export interface Judgement {
     found: boolean;
@@ -106,11 +113,17 @@ export interface UnexpectedTest {
     test: string;
 }
 
+export interface InvalidAnswer {
+    failingBuild: string;
+    errors: string[];
+}
+
 export interface Score {
     faults: FaultResult[];
     flakes: FlakeResult[];
     unexpectedTests: UnexpectedTest[];
     answersWithoutCard: string[];
+    invalidAnswers: InvalidAnswer[];
 }
 
 interface Expectation {
@@ -193,6 +206,12 @@ function judge(expected: Expectation, answer: Answer | undefined): Judgement {
         detail,
     });
     if (!answer) return miss('no answer', 'no answer for this build');
+    if (answer.invalid) {
+        return miss(
+            'invalid answer',
+            `the answer does not match ${ANSWER_SCHEMA_FILE}`
+        );
+    }
 
     const wanted = new Set(expected.tests);
     const touching = touchingGroups(expected.tests, answer);
@@ -328,7 +347,20 @@ export function score(cards: Card[], answers: Answer[]): Score {
     const answersWithoutCard = [...answerByBuild.keys()]
         .filter((build) => !cardsByBuild.has(build))
         .sort();
-    return { faults, flakes, unexpectedTests, answersWithoutCard };
+    const invalidAnswers = answers
+        .flatMap((a) =>
+            a.invalid
+                ? [{ failingBuild: a.failing_build, errors: a.invalid }]
+                : []
+        )
+        .sort((a, b) => a.failingBuild.localeCompare(b.failingBuild));
+    return {
+        faults,
+        flakes,
+        unexpectedTests,
+        answersWithoutCard,
+        invalidAnswers,
+    };
 }
 
 function confidenceCell(groups: Group[]): string {
@@ -404,6 +436,21 @@ export function renderReport(result: Score): string {
             ...result.unexpectedTests.map(
                 (u) => `- ${u.failingBuild}: \`${u.test}\``
             )
+        );
+    }
+
+    if (result.invalidAnswers.length > 0) {
+        lines.push(
+            '',
+            `## Answers that don't match ${ANSWER_SCHEMA_FILE}`,
+            '',
+            'Each counts as wrong for every fault of its build.',
+            ...result.invalidAnswers.flatMap((a) => [
+                '',
+                `${a.failingBuild}:`,
+                '',
+                ...a.errors.map((e) => `- ${e}`),
+            ])
         );
     }
 
@@ -524,16 +571,48 @@ export function parseCard(value: unknown, source: string): Card {
     };
 }
 
+function invalidAnswer(
+    value: unknown,
+    source: string,
+    errors: string[]
+): Answer {
+    const fromAnswer =
+        typeof value === 'object' && value !== null && !Array.isArray(value)
+            ? (value as Json).failing_build
+            : undefined;
+    const fromName = path.basename(source, '.json');
+    let failingBuild: string;
+    try {
+        failingBuild = asRunId(fromAnswer, 'failing_build');
+    } catch {
+        failingBuild = asRunId(
+            /^\d+$/.test(fromName) ? fromName : undefined,
+            `${source} does not match ${ANSWER_SCHEMA_FILE}, and neither the answer nor the file name has a failing build: the file name`
+        );
+    }
+    return { failing_build: failingBuild, groups: [], invalid: errors };
+}
+
 /**
  * Validates a parsed analyser answer against the answer schema and reads the
- * fields the scorer uses.
+ * fields the scorer uses. An answer that doesn't match comes back with its
+ * errors in `invalid` and no groups, so it is scored as wrong for its build.
  * @param value - the parsed JSON
- * @param source - the file name, for error messages
+ * @param source - the file name, for messages and the failing build of an answer without one
  * @returns the answer
  */
 export function parseAnswer(value: unknown, source: string): Answer {
-    assertAnswer(value, source);
-    const json = value as RawAnswer;
+    // Answers written before schema_version existed follow version 1.
+    const versioned =
+        typeof value === 'object' &&
+        value !== null &&
+        !Array.isArray(value) &&
+        !Object.hasOwn(value, 'schema_version')
+            ? { schema_version: 1, ...value }
+            : value;
+    const errors = answerErrors(versioned);
+    if (errors.length > 0) return invalidAnswer(value, source, errors);
+    const json = versioned as RawAnswer;
     return {
         failing_build: String(json.failing_build),
         groups: json.groups.map((group) => ({
@@ -552,7 +631,8 @@ export function parseAnswer(value: unknown, source: string): Answer {
 
 function readJsonFiles<T>(
     dir: string,
-    parse: (value: unknown, source: string) => T
+    parse: (value: unknown, source: string) => T,
+    notJson?: (source: string, message: string) => T
 ): T[] {
     return readdirSync(dir)
         .filter((name) => name.endsWith('.json'))
@@ -563,7 +643,9 @@ function readJsonFiles<T>(
             try {
                 value = JSON.parse(readFileSync(file, 'utf8'));
             } catch (error) {
-                throw new Error(`${file}: not valid JSON (${String(error)}).`);
+                const message = `not valid JSON (${String(error)})`;
+                if (notJson) return notJson(file, message);
+                throw new Error(`${file}: ${message}.`);
             }
             return parse(value, file);
         });
@@ -579,7 +661,11 @@ function main(argv: string[]): number {
     }
     try {
         const cards = readJsonFiles(cardsDir, parseCard);
-        const answers = readJsonFiles(answersDir, parseAnswer);
+        const answers = readJsonFiles(
+            answersDir,
+            parseAnswer,
+            (file, message) => invalidAnswer(undefined, file, [message])
+        );
         const report = renderReport(score(cards, answers));
         if (outputFile) writeFileSync(outputFile, report);
         process.stdout.write(report);

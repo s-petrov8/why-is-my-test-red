@@ -1,7 +1,8 @@
 /**
  * A small JSON Schema (draft 2020-12) validator for the keywords the answer
- * schema uses. It refuses a schema with any other keyword, so the schema can't
- * use a rule this validator would silently skip.
+ * schema uses. Before it validates anything, it walks the whole schema and
+ * refuses any other keyword, wherever it is, so the schema can't use a rule
+ * this validator would silently skip.
  */
 
 type Json = Record<string, unknown>;
@@ -36,6 +37,16 @@ const KEYWORDS = new Set([
     'then',
 ]);
 
+const TYPES = new Set([
+    'null',
+    'boolean',
+    'object',
+    'array',
+    'number',
+    'integer',
+    'string',
+]);
+
 function isObject(value: unknown): value is Json {
     return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
@@ -66,26 +77,87 @@ function label(where: string): string {
     return where || 'the answer';
 }
 
+function resolveIn(root: Json, ref: string): Json {
+    const match = /^#\/\$defs\/([^/]+)$/.exec(ref);
+    const defs = root.$defs;
+    const target =
+        match && isObject(defs) && Object.hasOwn(defs, match[1])
+            ? (defs[match[1]] as unknown)
+            : undefined;
+    if (!isObject(target)) {
+        throw new Error(`The schema's $ref ${ref} does not resolve.`);
+    }
+    return target;
+}
+
 /**
- * Validates a value against a JSON Schema that uses only the supported keywords.
- * @param schema - the root schema, whose `$defs` resolve `$ref`s
- * @param value - the value to check
- * @returns one message per broken rule, each naming where in the value it broke; empty when valid
+ * Walks every subschema, reached by any value or not, and throws on the first
+ * thing the validator doesn't check.
  */
-export function validate(schema: unknown, value: unknown): string[] {
+function checkSchema(root: Json): void {
+    function walk(node: unknown, where: string): void {
+        if (!isObject(node)) {
+            throw new Error(`The schema at ${where} is not an object.`);
+        }
+        for (const key of Object.keys(node)) {
+            if (!KEYWORDS.has(key) && !ANNOTATIONS.has(key)) {
+                throw new Error(
+                    `The schema uses unsupported keyword ${key} at ${where}.`
+                );
+            }
+        }
+        if (Object.hasOwn(node, 'then') !== Object.hasOwn(node, 'if')) {
+            throw new Error(
+                `The schema at ${where} has if or then without the other.`
+            );
+        }
+        if (typeof node.$ref === 'string') resolveIn(root, node.$ref);
+        if (Object.hasOwn(node, 'type')) {
+            const types = [node.type].flat();
+            if (!types.every((t) => typeof t === 'string' && TYPES.has(t))) {
+                throw new Error(`The schema at ${where} has an unknown type.`);
+            }
+        }
+        for (const key of ['properties', '$defs'] as const) {
+            if (!Object.hasOwn(node, key)) continue;
+            const children = node[key];
+            if (!isObject(children)) {
+                throw new Error(
+                    `The schema's ${key} at ${where} is not an object.`
+                );
+            }
+            for (const [name, child] of Object.entries(children)) {
+                walk(child, `${where}/${key}/${name}`);
+            }
+        }
+        for (const key of ['anyOf', 'allOf'] as const) {
+            if (!Object.hasOwn(node, key)) continue;
+            const children = node[key];
+            if (!Array.isArray(children)) {
+                throw new Error(
+                    `The schema's ${key} at ${where} is not a list.`
+                );
+            }
+            children.forEach((child, i) => walk(child, `${where}/${key}/${i}`));
+        }
+        for (const key of ['items', 'if', 'then'] as const) {
+            if (Object.hasOwn(node, key)) walk(node[key], `${where}/${key}`);
+        }
+    }
+    walk(root, '#');
+}
+
+/**
+ * Checks a JSON Schema once and returns its validator.
+ * @param schema - the root schema, whose `$defs` resolve `$ref`s
+ * @returns a function that lists, for a value, one message per broken rule, each naming where in the value it broke; empty when valid
+ * @throws when the schema uses a keyword the validator doesn't check, anywhere in it
+ */
+export function compileSchema(schema: unknown): (value: unknown) => string[] {
     if (!isObject(schema)) throw new Error('The schema is not an object.');
     const root = schema;
-
-    function resolve(ref: string): Json {
-        const match = /^#\/\$defs\/([^/]+)$/.exec(ref);
-        const defs = root.$defs;
-        const target =
-            match && isObject(defs) ? (defs[match[1]] as unknown) : undefined;
-        if (!isObject(target)) {
-            throw new Error(`The schema's $ref ${ref} does not resolve.`);
-        }
-        return target;
-    }
+    checkSchema(root);
+    const resolve = (ref: string): Json => resolveIn(root, ref);
 
     function typeFits(child: unknown, data: unknown): boolean {
         if (!isObject(child)) return false;
@@ -96,11 +168,6 @@ export function validate(schema: unknown, value: unknown): string[] {
     }
 
     function check(node: Json, data: unknown, where: string): string[] {
-        for (const key of Object.keys(node)) {
-            if (!KEYWORDS.has(key) && !ANNOTATIONS.has(key)) {
-                throw new Error(`The schema uses unsupported keyword ${key}.`);
-            }
-        }
         const errors: string[] = [];
         const sub = (child: unknown, d: unknown, w: string): string[] => {
             if (!isObject(child)) {
@@ -126,7 +193,7 @@ export function validate(schema: unknown, value: unknown): string[] {
                 `${label(where)} is ${show(data)}, not one of: ${node.enum.map(show).join(', ')}.`
             );
         }
-        if ('const' in node && node.const !== data) {
+        if (Object.hasOwn(node, 'const') && node.const !== data) {
             errors.push(
                 `${label(where)} is ${show(data)}, not ${show(node.const)}.`
             );
@@ -192,19 +259,19 @@ export function validate(schema: unknown, value: unknown): string[] {
             const properties = isObject(node.properties) ? node.properties : {};
             if (Array.isArray(node.required)) {
                 for (const key of node.required as string[]) {
-                    if (!(key in data)) {
+                    if (!Object.hasOwn(data, key)) {
                         errors.push(`${at(where, key)} is missing.`);
                     }
                 }
             }
             for (const [key, child] of Object.entries(properties)) {
-                if (key in data) {
+                if (Object.hasOwn(data, key)) {
                     errors.push(...sub(child, data[key], at(where, key)));
                 }
             }
             if (node.additionalProperties === false) {
                 for (const key of Object.keys(data)) {
-                    if (!(key in properties)) {
+                    if (!Object.hasOwn(properties, key)) {
                         errors.push(`${at(where, key)} is not a known field.`);
                     }
                 }
@@ -228,7 +295,7 @@ export function validate(schema: unknown, value: unknown): string[] {
                 errors.push(...sub(child, data, where));
             }
         }
-        if (node.if !== undefined && node.then !== undefined) {
+        if (Object.hasOwn(node, 'if')) {
             if (sub(node.if, data, where).length === 0) {
                 const then = node.then;
                 const why =
@@ -245,5 +312,15 @@ export function validate(schema: unknown, value: unknown): string[] {
         return errors;
     }
 
-    return check(root, value, '');
+    return (value) => check(root, value, '');
+}
+
+/**
+ * Validates a value against a JSON Schema that uses only the supported keywords.
+ * @param schema - the root schema
+ * @param value - the value to check
+ * @returns one message per broken rule; empty when valid
+ */
+export function validate(schema: unknown, value: unknown): string[] {
+    return compileSchema(schema)(value);
 }
