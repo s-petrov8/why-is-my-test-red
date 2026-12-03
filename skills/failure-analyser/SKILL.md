@@ -40,7 +40,7 @@ Every group gets a `confidence` from 0 to 1: how strongly the evidence supports 
 - **Enough (0.7 to 0.9)**: the chain is complete, but one link is inferred rather than seen, for example the changed line explains the symptom but the trace doesn't show the received value, or the comparison is weaker because the earlier build recorded only an image tag.
 - **Low (below 0.7)**: a link is missing. A commit touches the same area but doesn't explain the received value, two causes fit about equally, no earlier passing build was found, or the logs and traces needed to check the chain are missing.
 
-Below `CONFIDENCE_THRESHOLD`, `verdict` is `undetermined` and `commit` is `null`, and `leaning` holds the verdict the evidence leaned towards, with its commit if it has one. `leaning` is `null` only when no verdict is favoured at all. At or above `CONFIDENCE_THRESHOLD`, `leaning` is `null`. The scorer uses the same threshold and counts a group that breaks this rule as wrong.
+Below `CONFIDENCE_THRESHOLD`, `verdict` is `undetermined` and `commit` is `null`, and `leaning` holds the verdict the evidence leaned towards, with its commit if it has one. `leaning` is `null` only when no verdict is favoured at all. At or above `CONFIDENCE_THRESHOLD`, `leaning` is `null`.
 
 ## Steps
 
@@ -121,7 +121,7 @@ When the message doesn't show the cause, read the rest of that test's result: `.
 - `trace.zip`: unzip it into the working folder. `*.network` files hold every request and response, with URL, method and status; response bodies are under `resources/`, named by the `_sha1` in the entry. `*.trace` files hold the actions and console messages.
 - Screenshots and videos for UI tests.
 
-Then read the application logs around each failure, from its `startTime` to `startTime + duration`: each file in the config's `logs`, under the run's artifact folder, whose `about` says what it holds (`jq -r '.logs[] | "\(.path)\t\(.about)"' config.json`).
+Then read the application logs around each failure, from its `startTime` to `startTime + duration`: each file in the config's `logs`, under the run's artifact folder, whose `about` says what it holds (`jq -r '.logs[] | "\(.path)\t\(.about)"' config.json`). Read every line in that window, not only lines matching error words, and never filter with `grep -v`: an outage often starts with a plain notice, such as a database's normal shutdown or a web server's graceful restart. Logs differ in timestamp format, even within one file, and lines such as stack traces carry none, so find the window's first and last line numbers by timestamp (`grep -n`), then read the whole range between them with `sed -n '<first>,<last>p' <log path>`.
 
 ### 5. Find earlier CI runs where those tests were successful
 
@@ -221,7 +221,7 @@ Set `flake: true` when a test both passed and failed on the same app and test co
 
 ### 9. Write `answer.json`
 
-`answer.json` must match the answer schema, `${CLAUDE_SKILL_DIR}/../../schema/answer.schema.json`, which ships with this plugin; the answer checker carries it. The schema is the contract: it lists every field, its type and the rules between them, and the scorer validates against it. In short:
+`answer.json` must match the answer schema, `${CLAUDE_SKILL_DIR}/../../schema/answer.schema.json`, which ships with this plugin; the answer checker carries it. The schema is the contract: it lists every field, its type and the rules between them. In short:
 
 ```json
 {
