@@ -2,14 +2,20 @@
  * Checks an analyser answer against the answer.json contract,
  * schema/answer.schema.json.
  *
- * Usage: node analyser/check-answer.ts <answer.json>
+ * Usage: node skills/failure-analyser/scripts/check-answer.ts <answer.json>
  */
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { compileSchema } from './json-schema.ts';
 
-/** The answer.json contract, from the repo root. */
+/** The answer.json contract, from the plugin root, which is the repo root. */
 export const ANSWER_SCHEMA_FILE = 'schema/answer.schema.json';
+
+/** Where the contract is on disk, three levels above this script. */
+export const ANSWER_SCHEMA_URL = new URL(
+    `../../../${ANSWER_SCHEMA_FILE}`,
+    import.meta.url
+);
 
 /** The contract version this checker validates, the schema's `schema_version`. */
 export const ANSWER_SCHEMA_VERSION = 1;
@@ -17,12 +23,7 @@ export const ANSWER_SCHEMA_VERSION = 1;
 // Compiled at load, so a schema with a keyword the validator doesn't check
 // fails every run, whatever the answer.
 const validateAnswer = compileSchema(
-    JSON.parse(
-        readFileSync(
-            new URL(`../${ANSWER_SCHEMA_FILE}`, import.meta.url),
-            'utf8'
-        )
-    )
+    JSON.parse(readFileSync(ANSWER_SCHEMA_URL, 'utf8'))
 );
 
 /**
@@ -65,7 +66,7 @@ function main(argv: string[]): number {
     const [file] = argv;
     if (!file) {
         process.stderr.write(
-            'Usage: node analyser/check-answer.ts <answer.json>\n'
+            'Usage: node skills/failure-analyser/scripts/check-answer.ts <answer.json>\n'
         );
         return 2;
     }

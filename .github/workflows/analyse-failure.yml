@@ -33,6 +33,8 @@ jobs:
         timeout-minutes: 50
         env:
             RUN_ID: ${{ inputs.run_id || github.event.workflow_run.id }}
+            # Where the why-is-my-test-red plugin is checked out.
+            PLUGIN_DIR: ${{ github.workspace }}
         steps:
             - uses: actions/checkout@v7
               with:
@@ -64,7 +66,9 @@ jobs:
                       # Another provider serves only its own models, so background calls use the same one.
                       export ANTHROPIC_BASE_URL="$BASE_URL" ANTHROPIC_DEFAULT_HAIKU_MODEL="$MODEL"
                   fi
-                  claude -p --agent failure-analyser --model "$MODEL" --effort medium \
+                  # A plugin's agent goes by <plugin>:<agent>.
+                  claude -p --plugin-dir "$PLUGIN_DIR" --agent why-is-my-test-red:failure-analyser \
+                      --model "$MODEL" --effort medium \
                       --tools Bash,Read,Write --strict-mcp-config --permission-mode bypassPermissions \
                       --output-format stream-json --verbose \
                       "Explain why CI run $RUN_ID of s-petrov8/why-is-my-test-red failed. Your working folder is $WORK_DIR." \
@@ -76,7 +80,7 @@ jobs:
               run: |
                   mkdir -p "$RUNNER_TEMP/upload"
                   CHECK="$RUNNER_TEMP/upload/answer-check.txt"
-                  if node analyser/check-answer.ts "$WORK_DIR/answer.json" > "$CHECK" 2>&1; then
+                  if node "$PLUGIN_DIR/skills/failure-analyser/scripts/check-answer.ts" "$WORK_DIR/answer.json" > "$CHECK" 2>&1; then
                       cat "$CHECK"
                       rm "$CHECK"
                   else

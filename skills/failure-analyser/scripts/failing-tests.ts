@@ -2,7 +2,7 @@
  * Prints the id of every failing test in a Playwright JSON report, one per
  * line. Answer cards, analyser answers and the scorer all use these ids.
  *
- * Usage: node analyser/failing-tests.ts <json-report/results.json>
+ * Usage: node skills/failure-analyser/scripts/failing-tests.ts <json-report/results.json>
  */
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -200,7 +200,7 @@ function main(argv: string[]): number {
     const [reportPath] = argv;
     if (!reportPath) {
         process.stderr.write(
-            'Usage: node analyser/failing-tests.ts <json-report/results.json>\n'
+            'Usage: node skills/failure-analyser/scripts/failing-tests.ts <json-report/results.json>\n'
         );
         return 2;
     }

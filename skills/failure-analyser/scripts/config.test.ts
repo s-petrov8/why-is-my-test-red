@@ -8,7 +8,14 @@ import { fileURLToPath } from 'node:url';
 import { parseConfig, parseYaml } from './config.ts';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const REPO_CONFIG = path.join(HERE, '..', '.github', 'why-is-my-test-red.yml');
+const REPO_CONFIG = path.join(
+    HERE,
+    '..',
+    '..',
+    '..',
+    '.github',
+    'why-is-my-test-red.yml'
+);
 
 const BLOCK = `# a comment
 test_workflow: suite.yml

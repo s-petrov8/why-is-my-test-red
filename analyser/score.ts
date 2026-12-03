@@ -7,8 +7,11 @@
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { ID_SEPARATOR } from './failing-tests.ts';
-import { ANSWER_SCHEMA_FILE, answerErrors } from './check-answer.ts';
+import { ID_SEPARATOR } from '../skills/failure-analyser/scripts/failing-tests.ts';
+import {
+    ANSWER_SCHEMA_FILE,
+    answerErrors,
+} from '../skills/failure-analyser/scripts/check-answer.ts';
 
 export const VERDICTS = [
     'code change',

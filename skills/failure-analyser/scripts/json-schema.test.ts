@@ -2,7 +2,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { compileSchema, validate } from './json-schema.ts';
-import { ANSWER_SCHEMA_FILE } from './check-answer.ts';
+import { ANSWER_SCHEMA_FILE, ANSWER_SCHEMA_URL } from './check-answer.ts';
 
 void describe('validate', () => {
     const schema = {
@@ -122,10 +122,7 @@ void describe('validate', () => {
 
 void describe('the answer schema', () => {
     const answerSchema = JSON.parse(
-        readFileSync(
-            new URL(`../${ANSWER_SCHEMA_FILE}`, import.meta.url),
-            'utf8'
-        )
+        readFileSync(ANSWER_SCHEMA_URL, 'utf8')
     ) as Record<string, unknown>;
 
     void it('is draft 2020-12 with an $id on a release tag of this repo', () => {

@@ -1,0 +1,9 @@
+{
+    "name": "why-is-my-test-red",
+    "version": "0.1.0",
+    "description": "Explains why a CI build's tests failed: groups the failing tests by cause and gives each group a verdict, a confidence and evidence from the build, the CI history and the commits in between.",
+    "author": { "name": "Stoyan Petrov" },
+    "repository": "https://github.com/s-petrov8/why-is-my-test-red",
+    "license": "MIT",
+    "keywords": ["ci", "playwright", "test-failure", "triage"]
+}

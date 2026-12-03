@@ -6,7 +6,8 @@
 #   json-report/results.json, playwright-report/, test-results/, app-logs/ and, at the root,
 #   why-is-my-test-red-build.json.
 # The config's logs paths are paths in this layout. Reading the config needs Node 22.18 or later
-# and the analyser's config reader, analyser/config.ts, beside .github/ in the action's repo.
+# and the analyser's config reader, skills/failure-analyser/scripts/config.ts, beside .github/
+# in the action's repo.
 name: Upload evidence
 description: Record the build's app and test commits and upload the failure analyser's evidence
 
@@ -145,7 +146,7 @@ runs:
           env:
               CONFIG: ${{ inputs.config }}
               RUN: ${{ inputs.run }}
-              READER: ${{ github.action_path }}/../../../analyser/config.ts
+              READER: ${{ github.action_path }}/../../../skills/failure-analyser/scripts/config.ts
               EVIDENCE: ${{ steps.collect.outputs.dir }}
           run: |
               set -euo pipefail
