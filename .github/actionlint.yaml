@@ -1,0 +1,6 @@
+paths:
+    .github/workflows/analyse.yml:
+        ignore:
+            # job.workflow_repository and job.workflow_sha are documented GitHub contexts that
+            # actionlint 1.7.12 doesn't know yet.
+            - 'property "workflow_(repository|sha)" is not defined in object type'

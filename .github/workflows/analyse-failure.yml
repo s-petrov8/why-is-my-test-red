@@ -1,4 +1,6 @@
-# Runs the failure analyser on a failed build of the suite and publishes its answer.
+# Runs the failure analyser, .github/workflows/analyse.yml, on a failed build of the suite.
+# Another project's listener is the same, with the reusable workflow pinned to a release:
+#   uses: s-petrov8/why-is-my-test-red/.github/workflows/analyse.yml@<tag>
 #
 # Secret ANTHROPIC_API_KEY: the key for the endpoint below.
 # Variables, all optional:
@@ -17,106 +19,20 @@ on:
                 description: Id of the suite run to analyse
                 required: true
 
-permissions:
-    actions: read
-    contents: read
-
-concurrency:
-    group: analyse-failure-${{ inputs.run_id || github.event.workflow_run.id }}
+permissions: {}
 
 jobs:
     analyse:
         if: >-
             github.event_name == 'workflow_dispatch' ||
             (github.event.workflow_run.conclusion == 'failure' && vars.ANALYSE_ON_FAILURE != 'false')
-        runs-on: ubuntu-24.04
-        timeout-minutes: 50
-        env:
-            RUN_ID: ${{ inputs.run_id || github.event.workflow_run.id }}
-            # Where the why-is-my-test-red plugin is checked out.
-            PLUGIN_DIR: ${{ github.workspace }}
-        steps:
-            - uses: actions/checkout@v7
-              with:
-                  persist-credentials: false
-
-            - uses: actions/setup-node@v7
-              with:
-                  node-version-file: .nvmrc
-
-            - name: Install Claude Code
-              run: npm install --global @anthropic-ai/claude-code@2.1.126
-
-            - name: Make the working folder
-              run: |
-                  [[ "$RUN_ID" =~ ^[0-9]+$ ]] || { echo "run_id must be a number: $RUN_ID"; exit 1; }
-                  mkdir "$RUNNER_TEMP/analysis"
-                  echo "WORK_DIR=$RUNNER_TEMP/analysis" >> "$GITHUB_ENV"
-
-            - name: Run the analyser
-              timeout-minutes: 40
-              env:
-                  GH_TOKEN: ${{ github.token }}
-                  ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-                  MODEL: ${{ vars.ANALYSER_MODEL || 'sonnet' }}
-                  BASE_URL: ${{ vars.ANALYSER_BASE_URL }}
-                  CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1'
-              run: |
-                  if [ -n "$BASE_URL" ]; then
-                      # Another provider serves only its own models, so background calls use the same one.
-                      export ANTHROPIC_BASE_URL="$BASE_URL" ANTHROPIC_DEFAULT_HAIKU_MODEL="$MODEL"
-                  fi
-                  # A plugin's agent goes by <plugin>:<agent>.
-                  claude -p --plugin-dir "$PLUGIN_DIR" --agent why-is-my-test-red:failure-analyser \
-                      --model "$MODEL" --effort medium \
-                      --tools Bash,Read,Write --strict-mcp-config --permission-mode bypassPermissions \
-                      --output-format stream-json --verbose \
-                      "Explain why CI run $RUN_ID of s-petrov8/why-is-my-test-red failed. Your working folder is $WORK_DIR." \
-                      > "$RUNNER_TEMP/agent-log.jsonl"
-
-            # A malformed answer fails the job, with its errors in the job summary
-            # and in answer-check.txt in the artifact; the summary and upload still run.
-            - name: Check the answer against the schema
-              run: |
-                  mkdir -p "$RUNNER_TEMP/upload"
-                  CHECK="$RUNNER_TEMP/upload/answer-check.txt"
-                  if node "$PLUGIN_DIR/skills/failure-analyser/scripts/check-answer.ts" "$WORK_DIR/answer.json" > "$CHECK" 2>&1; then
-                      cat "$CHECK"
-                      rm "$CHECK"
-                  else
-                      cat "$CHECK"
-                      {
-                          echo "## answer.json does not match the schema"
-                          echo
-                          echo '```text'
-                          cat "$CHECK"
-                          echo '```'
-                          echo
-                      } >> "$GITHUB_STEP_SUMMARY"
-                      exit 1
-                  fi
-
-            - name: Write the summary
-              if: ${{ !cancelled() }}
-              run: |
-                  {
-                      echo "## Analysis of run [$RUN_ID]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$RUN_ID)"
-                      echo
-                      if [ -f "$WORK_DIR/reasoning.md" ]; then
-                          cat "$WORK_DIR/reasoning.md"
-                      else
-                          echo "The analyser wrote no reasoning.md. See the agent log in the artifact."
-                      fi
-                  } >> "$GITHUB_STEP_SUMMARY"
-                  mkdir -p "$RUNNER_TEMP/upload"
-                  cp "$RUNNER_TEMP/agent-log.jsonl" "$RUNNER_TEMP/upload/" 2>/dev/null || true
-                  cp "$WORK_DIR/answer.json" "$WORK_DIR/reasoning.md" "$RUNNER_TEMP/upload/" 2>/dev/null || true
-
-            - name: Upload the answer
-              if: ${{ !cancelled() }}
-              uses: actions/upload-artifact@v7
-              with:
-                  name: analysis-${{ env.RUN_ID }}
-                  path: ${{ runner.temp }}/upload/
-                  if-no-files-found: warn
-                  retention-days: 30
+        permissions:
+            actions: read
+            contents: read
+        uses: ./.github/workflows/analyse.yml
+        with:
+            run_id: ${{ inputs.run_id || format('{0}', github.event.workflow_run.id) }}
+            model: ${{ vars.ANALYSER_MODEL }}
+            base_url: ${{ vars.ANALYSER_BASE_URL }}
+        secrets:
+            api_key: ${{ secrets.ANTHROPIC_API_KEY }}
