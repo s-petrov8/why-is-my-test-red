@@ -120,7 +120,7 @@ When the message doesn't show the cause, read the rest of that test's result: `.
 - `trace.zip`: unzip it into the working folder. `*.network` files hold every request and response, with URL, method and status; response bodies are under `resources/`, named by the `_sha1` in the entry. `*.trace` files hold the actions and console messages.
 - Screenshots and videos for UI tests.
 
-Then read the application logs around each failure, from its `startTime` to `startTime + duration`: each file in the config's `logs`, under the run's artifact folder, whose `about` says what it holds (`jq -r '.logs[] | "\(.path)\t\(.about)"' config.json`).
+Then read the application logs around each failure, from its `startTime` to `startTime + duration`: each file in the config's `logs`, under the run's artifact folder, whose `about` says what it holds (`jq -r '.logs[] | "\(.path)\t\(.about)"' config.json`). Read every line in that window, not only lines matching error words, and never filter with `grep -v`: an outage often starts with a plain notice, such as a database's normal shutdown or a web server's graceful restart. Logs differ in timestamp format, even within one file, and lines such as stack traces carry none, so find the window's first and last line numbers by timestamp (`grep -n`), then read the whole range between them with `sed -n '<first>,<last>p' <log path>`.
 
 ### 5. Find earlier CI runs where those tests were successful
 
