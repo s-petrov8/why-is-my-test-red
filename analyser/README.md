@@ -4,7 +4,7 @@ The analyser explains why a CI build's tests failed. It sorts the failing tests 
 
 It only reads. It never reruns tests, starts builds, pushes or changes anything. It works from what the builds left behind, the CI history and the commits between builds.
 
-An evaluation loop checks it. A mutator plants a fault in the app among harmless commits, CI runs the suite on the last passing app commit and on the faulty one, and the mutator writes an answer card. A fresh analyser explains the failing build, and the scorer in this folder compares its answer with the card.
+An evaluation loop checks it. A mutator plants a fault in the app among harmless commits, CI runs the suite on the last passing app commit and on the faulty one, and the mutator writes an answer card. A fresh analyser explains the failing build, and a scorer compares its answer with the card. The mutator, the cards and the scorer live in a private evaluation repo, so the analyser can't read the answers it is judged against.
 
 ## What's here
 
@@ -26,7 +26,6 @@ schema/
 - `skills/failure-analyser/scripts/failing-tests.ts`: prints the id of every failing test in a Playwright JSON report.
 - `skills/failure-analyser/scripts/config.ts`: prints a project's analyser config, `.github/why-is-my-test-red.yml`, as JSON.
 - `skills/failure-analyser/scripts/check-answer.ts`: checks an `answer.json` against the answer schema, `schema/answer.schema.json`, with the small validator in `json-schema.ts` beside it.
-- `analyser/score.ts`, in this folder: the scorer.
 - `*.test.ts`: unit tests for all of them, run with `npm run test:analyser`.
 
 The skill runs its scripts from the plugin, as `${CLAUDE_SKILL_DIR}/scripts/<name>.ts`. Claude Code fills in that path when a session loads the skill with the Skill tool. The agent's own text names the plugin root as `${CLAUDE_PLUGIN_ROOT}`, which Claude Code fills in, and tells the agent to use it wherever the skill's text still holds the placeholder, as it does when the agent reads `SKILL.md` with the Read tool or gets the skill preloaded. Neither variable is set in the shell. From the repo it analyses, the analyser takes only the config.
@@ -74,7 +73,7 @@ Each build uploads one artifact per run, `evidence-run-N`, through `.github/acti
 
 ## Test ids
 
-Cards, answers and the scorer name a test the same way:
+Answers name a test this way, and the evaluation's cards and scorer use the same ids:
 
 ```text
 <spec path from the repo root> > <describe titles> > <test title>
@@ -96,9 +95,9 @@ The mutator and the analyser both use it, so their ids always match.
 
 ## Analyser answer
 
-One JSON file per failing build, `answer.json` in the analyser's working folder. Its contract is the JSON Schema (draft 2020-12) at `schema/answer.schema.json`: the skill writes to it, and the scorer validates every answer against it. Two things version it:
+One JSON file per failing build, `answer.json` in the analyser's working folder. Its contract is the JSON Schema (draft 2020-12) at `schema/answer.schema.json`: the skill writes to it, and the evaluation's scorer validates every answer against it. Two things version it:
 
-- `$id` is the schema's raw URL on the first release that shipped this exact contract, `https://raw.githubusercontent.com/s-petrov8/why-is-my-test-red/v0.1.0/schema/answer.schema.json`. A later release that leaves the schema unchanged keeps that `$id`; a release that changes it moves `$id` to its own tag in the same commit. The URL resolves once `v0.1.0` is tagged. A scorer in another repo keeps a copy of the file pinned to that release.
+- `$id` is the schema's raw URL on the first release that shipped this exact contract, `https://raw.githubusercontent.com/s-petrov8/why-is-my-test-red/v0.1.0/schema/answer.schema.json`. A later release that leaves the schema unchanged keeps that `$id`; a release that changes it moves `$id` to its own tag in the same commit. The URL resolves once `v0.1.0` is tagged. The scorer in the evaluation repo keeps a copy of the file pinned to a release; an answer without `schema_version` counts as version 1.
 - `schema_version`, a required field of every answer, is the contract's own version, `1`. It goes up only when a change refuses an answer the previous version accepted; a new optional field keeps it. A checker for one version refuses an answer of another with one clear message.
 
 ```bash
@@ -158,59 +157,6 @@ The confidence rule is the one rule the schema leaves out: the scorer counts a g
 
 Beside `answer.json`, the analyser writes `reasoning.md`, in plain words and 40 lines at most. It has one heading per group, in the order of `groups`, with the group's verdict and commit. Under each heading come the commits, app or test repo, that touch code the failing tests run through, one summary line with the counts of the other commits in each compared range, then the infra events found or none, then the test data. Each item says in one or two lines what pointed to that cause and whether it was ruled in, ruled out or, below the 0.7 threshold, the group's leaning, with the missing link. It is for a person checking the verdicts; the scorer doesn't read it.
 
-## Answer card
+## Evaluation
 
-One JSON file per fault, written by the mutator and kept off GitHub:
-
-```json
-{
-    "fault_id": "<id>",
-    "kind": "app_bug",
-    "verdict": "code change",
-    "commit": "<sha of the commit that holds the fault>",
-    "passing_build": { "run_id": 0, "ohrm_ref": "<sha>" },
-    "failing_build": { "run_id": 0, "ohrm_ref": "<sha>" },
-    "failing_tests": ["<test id>"],
-    "flake_tests": [],
-    "what": "<what was changed, in one sentence>",
-    "file": "<path of the changed file>"
-}
-```
-
-- `kind`: what was planted, such as `app_bug`, `test_bug` or `infra`.
-- `verdict`: the right verdict for the fault.
-- `commit`: the commit that holds the fault. `null` for an infra problem.
-- `failing_tests`: the ids of the tests the fault turns red, as `failing-tests.ts` prints them. Never the known flake.
-- `flake_tests`: the ids of the known-flake tests that failed in the same build, as `failing-tests.ts` prints them. An empty list when none failed.
-
-## Scoring
-
-The scorer uses no AI, so the same answers always get the same score. It matches a card to an answer by the failing build's run id.
-
-A fault is **found** when one group holds exactly the card's failing tests, no more and no fewer, the group's verdict is the card's verdict, and, for a code change, the group's commit matches the card's: one is a prefix of the other, at least 7 characters long, ignoring case.
-
-Otherwise the row gives the first reason that applies:
-
-- `no answer`: no answer has the card's failing build.
-- `invalid answer`: the answer for the card's failing build isn't JSON or doesn't match the answer schema.
-- `tests split across groups`: the fault's tests are in more than one group, whether or not some are also in no group.
-- `tests missing`: some of the fault's tests are in no group.
-- `extra tests in the group`: the group also holds a test from another cause.
-- `breaks confidence rule`: the group says a verdict other than `undetermined` at a confidence below 0.7, or has a `leaning` at 0.7 or above. Such a group is invalid, and the scorer's `CONFIDENCE_THRESHOLD` matches the skill's.
-- `undetermined`: the group's verdict is undetermined. It counts as not found, but apart from wrong answers.
-- `wrong verdict`: the group's verdict differs from the card's.
-- `wrong commit`: a code change group names a different commit.
-
-**The known flake** is the `AND semantics` test in `tests/app/api/employeeSearch.spec.ts`. When a card lists it in `flake_tests`, it failed in that build and must be its own group with verdict `test script problem`. The report shows that row with the same reasons, but it is not a fault and is not counted in the totals. It is never one of a fault's tests, so a fault group that also holds it has extra tests.
-
-The report also lists every answered test that is in neither `failing_tests` nor `flake_tests` of the build's cards, the flake included when no card says it failed, and every answer whose build has no card.
-
-Totals: faults, found, wrong, undetermined and no answer.
-
-Beside each fault the report prints the confidence of the groups holding its tests and, when set, their leaning. Neither changes the score: only the tests, the verdict and the commit decide it.
-
-```bash
-node analyser/score.ts <cards-dir> <answers-dir> [output.md]
-```
-
-It reads every `*.json` file in the two folders, prints the markdown report and, given a third argument, also writes it to that file. An answer that isn't JSON or doesn't match the answer schema counts as wrong, reason `invalid answer`, for every fault of its build, and the report lists its errors; scoring goes on with the other answers. Its build comes from its `failing_build` or, failing that, its file name. An answer without `schema_version`, written before the field existed, is read as version 1. A malformed card, such as one with the flake in `failing_tests` or another test in `flake_tests`, an invalid answer with no build in it or its file name, or two answers for one build, stops the scorer with exit code 2 and a message naming the file.
+The evaluation repo is private and local; nothing in this repo holds its cards, answers or scores. Its mutator writes one answer card per planted fault, with the failing build, the tests the fault turns red, the right verdict and, for a code change, the commit. When the suite's known flaky test fails in that build, it gets a card of its own. The scorer, which uses no AI, counts a fault found when one group of the answer holds exactly the card's tests, with the card's verdict and, for a code change, a commit that matches to at least 7 characters. A group that breaks the confidence rule counts as wrong. The flake's card is judged the same way but left out of the totals. The scorer knows nothing about OrangeHRM: what is right comes only from the cards.
