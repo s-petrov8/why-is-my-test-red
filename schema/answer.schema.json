@@ -2,7 +2,7 @@
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "$id": "https://raw.githubusercontent.com/s-petrov8/why-is-my-test-red/v0.1.0/schema/answer.schema.json",
     "title": "Failure analyser answer",
-    "description": "answer.json: why the tests of one CI build failed, as groups of tests that failed for one cause, each with a verdict, a confidence and evidence. Each failing test of the build is in exactly one group. The confidence rule (below 0.7 the verdict is undetermined, at or above it leaning is null) is scored, not validated: a group that breaks it counts as wrong.",
+    "description": "answer.json: why the tests of one CI build failed, as groups of tests that failed for one cause, each with a verdict, a confidence and evidence. Each failing test of the build is in exactly one group. The confidence rule (below 0.7 the verdict is undetermined, at or above it leaning is null) is a rule of the analyser, not checked by this schema.",
     "type": "object",
     "required": ["schema_version", "failing_build", "groups"],
     "additionalProperties": false,

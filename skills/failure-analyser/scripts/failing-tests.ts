@@ -1,6 +1,6 @@
 /**
  * Prints the id of every failing test in a Playwright JSON report, one per
- * line. Answer cards, analyser answers and the scorer all use these ids.
+ * line. Answers name tests by these ids.
  *
  * Usage: node skills/failure-analyser/scripts/failing-tests.ts <json-report/results.json>
  */
