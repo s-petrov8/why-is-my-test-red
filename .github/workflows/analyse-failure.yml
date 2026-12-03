@@ -70,6 +70,28 @@ jobs:
                       "Explain why CI run $RUN_ID of s-petrov8/why-is-my-test-red failed. Your working folder is $WORK_DIR." \
                       > "$RUNNER_TEMP/agent-log.jsonl"
 
+            # A malformed answer fails the job, with its errors in the job summary
+            # and in answer-check.txt in the artifact; the summary and upload still run.
+            - name: Check the answer against the schema
+              run: |
+                  mkdir -p "$RUNNER_TEMP/upload"
+                  CHECK="$RUNNER_TEMP/upload/answer-check.txt"
+                  if node analyser/check-answer.ts "$WORK_DIR/answer.json" > "$CHECK" 2>&1; then
+                      cat "$CHECK"
+                      rm "$CHECK"
+                  else
+                      cat "$CHECK"
+                      {
+                          echo "## answer.json does not match the schema"
+                          echo
+                          echo '```text'
+                          cat "$CHECK"
+                          echo '```'
+                          echo
+                      } >> "$GITHUB_STEP_SUMMARY"
+                      exit 1
+                  fi
+
             - name: Write the summary
               if: ${{ !cancelled() }}
               run: |

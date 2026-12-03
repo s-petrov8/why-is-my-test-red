@@ -10,8 +10,9 @@ An evaluation loop checks it. A mutator plants a fault in the app among harmless
 
 - `failing-tests.ts`: prints the id of every failing test in a Playwright JSON report.
 - `config.ts`: prints a project's analyser config, `.github/why-is-my-test-red.yml`, as JSON.
+- `check-answer.ts`: checks an `answer.json` against the answer schema, `schema/answer.schema.json`, with the small validator in `json-schema.ts`.
 - `score.ts`: the scorer.
-- `*.test.ts`: unit tests for all three, run with `npm run test:analyser`.
+- `*.test.ts`: unit tests for all of them, run with `npm run test:analyser`.
 - The analyser itself is the skill `.claude/skills/failure-analyser/`, with a copy at `.agents/skills/failure-analyser/`.
 - `.claude/agents/failure-analyser.md` runs that skill on Sonnet with only Bash, Read and Write. With no other tools to describe, a run starts at about 8 k tokens instead of 55 k. Run it from the repo root, with an empty working folder:
 
@@ -69,22 +70,34 @@ The mutator and the analyser both use it, so their ids always match.
 
 ## Analyser answer
 
-One JSON file per failing build, `answer.json` in the analyser's working folder:
+One JSON file per failing build, `answer.json` in the analyser's working folder. Its contract is the JSON Schema (draft 2020-12) at `schema/answer.schema.json`: the skill writes to it, and the scorer validates every answer against it. Two things version it:
+
+- `$id` is the schema's raw URL on the first release that shipped this exact contract, `https://raw.githubusercontent.com/s-petrov8/why-is-my-test-red/v0.1.0/schema/answer.schema.json`. A later release that leaves the schema unchanged keeps that `$id`; a release that changes it moves `$id` to its own tag in the same commit. The URL resolves once `v0.1.0` is tagged. A scorer in another repo keeps a copy of the file pinned to that release.
+- `schema_version`, a required field of every answer, is the contract's own version, `1`. It goes up only when a change refuses an answer the previous version accepted; a new optional field keeps it. A checker for one version refuses an answer of another with one clear message.
+
+```bash
+node analyser/check-answer.ts answer.json
+```
+
+prints that the answer matches, or exits 1 with one line per broken rule, each naming where in the answer it broke. `json-schema.ts` supports only the keywords the schema uses. It walks the whole schema once, when `check-answer.ts` loads, and refuses any other keyword anywhere in it, so no rule is skipped for an answer that happens not to reach it.
+
+The shape:
 
 ```json
 {
-    "failing_build": 0,
+    "schema_version": 1,
+    "failing_build": <failing run id>,
     "groups": [
         {
             "tests": ["<test id>"],
             "verdict": "code change",
-            "commit": "<sha>",
+            "commit": "<full sha>",
             "confidence": 0.9,
             "leaning": null,
             "last_passed": {
-                "run_id": 0,
-                "ohrm_sha": "<sha>",
-                "test_sha": "<sha>"
+                "run_id": <last passing run id>,
+                "ohrm_sha": "<full sha>",
+                "test_sha": "<full sha>"
             },
             "flake": false,
             "explanation": "<two or three plain sentences>",
@@ -94,16 +107,19 @@ One JSON file per failing build, `answer.json` in the analyser's working folder:
 }
 ```
 
-- `failing_build`: the run id of the build explained.
+- `schema_version`: `1`.
+- `failing_build`: the run id of the build explained, as a number.
 - `groups`: every failing test of the failing build, each in exactly one group. A group holds the tests that failed for one cause.
 - `verdict`: `code change`, `test script problem`, `infra problem` or `undetermined`.
-- `commit`: for a code change, the app commit that broke the tests; for a test script problem caused by a test-repo commit, that commit; otherwise `null`, and always `null` when the verdict is `undetermined`.
+- `commit`: a full 40-character sha. For a code change, the app commit that broke the tests, always set; for a test script problem caused by a test-repo commit, that commit; otherwise `null`, and always `null` when the verdict is `infra problem` or `undetermined`.
 - `confidence`: how strongly the evidence supports the verdict, from 0 to 1. The threshold is 0.7: below it the verdict is `undetermined`, and at or above it `leaning` is `null`.
-- `leaning`: always present. When the confidence is below 0.7, the verdict the evidence leaned towards, as `{ "verdict": "...", "commit": "<sha or null>" }`, or `null` when it leaned nowhere; otherwise `null`.
+- `leaning`: always present. When the confidence is below 0.7, the verdict the evidence leaned towards, as `{ "verdict": "...", "commit": "<full sha or null>" }`, or `null` when it leaned nowhere; otherwise `null`.
 - `last_passed`: the last earlier build where the group's tests passed, as `{ "run_id", "ohrm_sha", "test_sha" }`, or `null` when none was found within 30 runs. Only builds whose app and test commits are ancestors of the failing build's count: a merged branch's builds count, and unmerged work on other branches, such as another branch on the fork, is skipped. `test_sha` is always set; `ohrm_sha` is `null` when that build ran a released image and its exact commit isn't recorded. When the group's tests passed last in different builds, it is the newest of them by creation time, since the commit that broke them all came after it. That holds only while the newer build also ran newer code: two counted builds can still be out of ancestor order, on two sides of a merge or because a later build ran an older commit, and then the evidence says so and the confidence is lower. Each test whose own last pass differs from `last_passed` gets an evidence line with its run and commits.
 - `flake`: `true` when the group's tests both pass and fail on the same code. It is a flag beside the verdict, not a verdict.
 - `explanation`: what went wrong, in plain words. For an intended app change the test didn't follow, it says to update the test if the change was intended.
-- `evidence`: concrete items, such as an error line, a log line with its timestamp, or a file and hunk from the diff.
+- `evidence`: one or more concrete items, such as an error line, a log line with its timestamp, or a file and hunk from the diff.
+
+The confidence rule is the one rule the schema leaves out: the scorer counts a group that breaks it as wrong instead of refusing the answer.
 
 ### Verdicts
 
@@ -150,13 +166,14 @@ A fault is **found** when one group holds exactly the card's failing tests, no m
 Otherwise the row gives the first reason that applies:
 
 - `no answer`: no answer has the card's failing build.
+- `invalid answer`: the answer for the card's failing build isn't JSON or doesn't match the answer schema.
 - `tests split across groups`: the fault's tests are in more than one group, whether or not some are also in no group.
 - `tests missing`: some of the fault's tests are in no group.
 - `extra tests in the group`: the group also holds a test from another cause.
 - `breaks confidence rule`: the group says a verdict other than `undetermined` at a confidence below 0.7, or has a `leaning` at 0.7 or above. Such a group is invalid, and the scorer's `CONFIDENCE_THRESHOLD` matches the skill's.
 - `undetermined`: the group's verdict is undetermined. It counts as not found, but apart from wrong answers.
 - `wrong verdict`: the group's verdict differs from the card's.
-- `wrong commit`: a code change group names no commit, or a different one.
+- `wrong commit`: a code change group names a different commit.
 
 **The known flake** is the `AND semantics` test in `tests/app/api/employeeSearch.spec.ts`. When a card lists it in `flake_tests`, it failed in that build and must be its own group with verdict `test script problem`. The report shows that row with the same reasons, but it is not a fault and is not counted in the totals. It is never one of a fault's tests, so a fault group that also holds it has extra tests.
 
@@ -170,4 +187,4 @@ Beside each fault the report prints the confidence of the groups holding its tes
 node analyser/score.ts <cards-dir> <answers-dir> [output.md]
 ```
 
-It reads every `*.json` file in the two folders, prints the markdown report and, given a third argument, also writes it to that file. A malformed card or answer, such as a card with the flake in `failing_tests` or another test in `flake_tests`, a group without `confidence` from 0 to 1, without the `leaning` key or without `last_passed`, a `last_passed` without `test_sha` or without the `ohrm_sha` key, or a `commit` on an `undetermined` group, or two answers for one build, stops it with exit code 2 and a message naming the file.
+It reads every `*.json` file in the two folders, prints the markdown report and, given a third argument, also writes it to that file. An answer that isn't JSON or doesn't match the answer schema counts as wrong, reason `invalid answer`, for every fault of its build, and the report lists its errors; scoring goes on with the other answers. Its build comes from its `failing_build` or, failing that, its file name. An answer without `schema_version`, written before the field existed, is read as version 1. A malformed card, such as one with the flake in `failing_tests` or another test in `flake_tests`, an invalid answer with no build in it or its file name, or two answers for one build, stops the scorer with exit code 2 and a message naming the file.

@@ -8,6 +8,7 @@ import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { ID_SEPARATOR } from './failing-tests.ts';
+import { ANSWER_SCHEMA_FILE, answerErrors } from './check-answer.ts';
 
 export const VERDICTS = [
     'code change',
@@ -63,6 +64,20 @@ export interface Group {
 export interface Answer {
     failing_build: string;
     groups: Group[];
+    /**
+     * Set when the answer doesn't match the answer schema: how it breaks it.
+     * Such an answer has no groups and counts as wrong for its build.
+     */
+    invalid?: string[];
+}
+
+/** An answer.json that matches the schema, before run ids become strings. */
+interface RawAnswer {
+    schema_version: number;
+    failing_build: number;
+    groups: (Omit<Group, 'last_passed'> & {
+        last_passed: (Omit<LastPassed, 'run_id'> & { run_id: number }) | null;
+    })[];
 }
 
 export type Reason =
@@ -73,7 +88,8 @@ export type Reason =
     | 'undetermined'
     | 'wrong verdict'
     | 'wrong commit'
-    | 'breaks confidence rule';
+    | 'breaks confidence rule'
+    | 'invalid answer';
 
 export interface Judgement {
     found: boolean;
@@ -97,11 +113,17 @@ export interface UnexpectedTest {
     test: string;
 }
 
+export interface InvalidAnswer {
+    failingBuild: string;
+    errors: string[];
+}
+
 export interface Score {
     faults: FaultResult[];
     flakes: FlakeResult[];
     unexpectedTests: UnexpectedTest[];
     answersWithoutCard: string[];
+    invalidAnswers: InvalidAnswer[];
 }
 
 interface Expectation {
@@ -184,6 +206,12 @@ function judge(expected: Expectation, answer: Answer | undefined): Judgement {
         detail,
     });
     if (!answer) return miss('no answer', 'no answer for this build');
+    if (answer.invalid) {
+        return miss(
+            'invalid answer',
+            `the answer does not match ${ANSWER_SCHEMA_FILE}`
+        );
+    }
 
     const wanted = new Set(expected.tests);
     const touching = touchingGroups(expected.tests, answer);
@@ -319,7 +347,20 @@ export function score(cards: Card[], answers: Answer[]): Score {
     const answersWithoutCard = [...answerByBuild.keys()]
         .filter((build) => !cardsByBuild.has(build))
         .sort();
-    return { faults, flakes, unexpectedTests, answersWithoutCard };
+    const invalidAnswers = answers
+        .flatMap((a) =>
+            a.invalid
+                ? [{ failingBuild: a.failing_build, errors: a.invalid }]
+                : []
+        )
+        .sort((a, b) => a.failingBuild.localeCompare(b.failingBuild));
+    return {
+        faults,
+        flakes,
+        unexpectedTests,
+        answersWithoutCard,
+        invalidAnswers,
+    };
 }
 
 function confidenceCell(groups: Group[]): string {
@@ -398,6 +439,21 @@ export function renderReport(result: Score): string {
         );
     }
 
+    if (result.invalidAnswers.length > 0) {
+        lines.push(
+            '',
+            `## Answers that don't match ${ANSWER_SCHEMA_FILE}`,
+            '',
+            'Each counts as wrong for every fault of its build.',
+            ...result.invalidAnswers.flatMap((a) => [
+                '',
+                `${a.failingBuild}:`,
+                '',
+                ...a.errors.map((e) => `- ${e}`),
+            ])
+        );
+    }
+
     if (result.answersWithoutCard.length > 0) {
         lines.push(
             '',
@@ -467,49 +523,6 @@ function asCommit(value: unknown, where: string): string | null {
     return asString(value, where);
 }
 
-function asConfidence(value: unknown, where: string): number {
-    if (
-        typeof value !== 'number' ||
-        !Number.isFinite(value) ||
-        value < 0 ||
-        value > 1
-    ) {
-        throw new Error(`${where} is not a number from 0 to 1.`);
-    }
-    return value;
-}
-
-function asLeaning(value: unknown, where: string): Leaning | null {
-    if (value === null) return null;
-    const leaning = asObject(value, where);
-    const verdict = asVerdict(leaning.verdict, `${where}.verdict`);
-    if (verdict === 'undetermined') {
-        throw new Error(`${where}.verdict cannot be undetermined.`);
-    }
-    return { verdict, commit: asCommit(leaning.commit, `${where}.commit`) };
-}
-
-function asNullableCommit(
-    json: Json,
-    key: string,
-    where: string
-): string | null {
-    if (!(key in json)) {
-        throw new Error(`${where}.${key} is missing; use null when unknown.`);
-    }
-    return asCommit(json[key], `${where}.${key}`);
-}
-
-function asLastPassed(value: unknown, where: string): LastPassed | null {
-    if (value === null) return null;
-    const lastPassed = asObject(value, where);
-    return {
-        run_id: asRunId(lastPassed.run_id, `${where}.run_id`),
-        ohrm_sha: asNullableCommit(lastPassed, 'ohrm_sha', where),
-        test_sha: asString(lastPassed.test_sha, `${where}.test_sha`),
-    };
-}
-
 /**
  * Reads the fields the scorer uses from a parsed answer card.
  * @param value - the parsed JSON
@@ -558,52 +571,68 @@ export function parseCard(value: unknown, source: string): Card {
     };
 }
 
+function invalidAnswer(
+    value: unknown,
+    source: string,
+    errors: string[]
+): Answer {
+    const fromAnswer =
+        typeof value === 'object' && value !== null && !Array.isArray(value)
+            ? (value as Json).failing_build
+            : undefined;
+    const fromName = path.basename(source, '.json');
+    let failingBuild: string;
+    try {
+        failingBuild = asRunId(fromAnswer, 'failing_build');
+    } catch {
+        failingBuild = asRunId(
+            /^\d+$/.test(fromName) ? fromName : undefined,
+            `${source} does not match ${ANSWER_SCHEMA_FILE}, and neither the answer nor the file name has a failing build: the file name`
+        );
+    }
+    return { failing_build: failingBuild, groups: [], invalid: errors };
+}
+
 /**
- * Reads the fields the scorer uses from a parsed analyser answer.
+ * Validates a parsed analyser answer against the answer schema and reads the
+ * fields the scorer uses. An answer that doesn't match comes back with its
+ * errors in `invalid` and no groups, so it is scored as wrong for its build.
  * @param value - the parsed JSON
- * @param source - the file name, for error messages
+ * @param source - the file name, for messages and the failing build of an answer without one
  * @returns the answer
  */
 export function parseAnswer(value: unknown, source: string): Answer {
-    const json = asObject(value, source);
-    if (!Array.isArray(json.groups)) {
-        throw new Error(`${source}: groups is not a list.`);
-    }
-    const groups = json.groups.map((raw: unknown, index: number): Group => {
-        const where = `${source}: groups[${index}]`;
-        const group = asObject(raw, where);
-        const verdict = asVerdict(group.verdict, `${where}.verdict`);
-        if (!('leaning' in group)) {
-            throw new Error(`${where}.leaning is missing; use null for none.`);
-        }
-        const leaning = asLeaning(group.leaning, `${where}.leaning`);
-        const commit = asCommit(group.commit, `${where}.commit`);
-        if (commit && verdict === 'undetermined') {
-            throw new Error(
-                `${where}: an undetermined group has no commit; its leaning holds one.`
-            );
-        }
-        return {
-            tests: asStrings(group.tests, `${where}.tests`),
-            verdict,
-            commit,
-            confidence: asConfidence(group.confidence, `${where}.confidence`),
-            leaning,
-            last_passed: asLastPassed(
-                group.last_passed,
-                `${where}.last_passed`
-            ),
-        };
-    });
+    // Answers written before schema_version existed follow version 1.
+    const versioned =
+        typeof value === 'object' &&
+        value !== null &&
+        !Array.isArray(value) &&
+        !Object.hasOwn(value, 'schema_version')
+            ? { schema_version: 1, ...value }
+            : value;
+    const errors = answerErrors(versioned);
+    if (errors.length > 0) return invalidAnswer(value, source, errors);
+    const json = versioned as RawAnswer;
     return {
-        failing_build: asRunId(json.failing_build, `${source}: failing_build`),
-        groups,
+        failing_build: String(json.failing_build),
+        groups: json.groups.map((group) => ({
+            tests: group.tests,
+            verdict: group.verdict,
+            commit: group.commit,
+            confidence: group.confidence,
+            leaning: group.leaning,
+            last_passed: group.last_passed && {
+                ...group.last_passed,
+                run_id: String(group.last_passed.run_id),
+            },
+        })),
     };
 }
 
 function readJsonFiles<T>(
     dir: string,
-    parse: (value: unknown, source: string) => T
+    parse: (value: unknown, source: string) => T,
+    notJson?: (source: string, message: string) => T
 ): T[] {
     return readdirSync(dir)
         .filter((name) => name.endsWith('.json'))
@@ -614,7 +643,9 @@ function readJsonFiles<T>(
             try {
                 value = JSON.parse(readFileSync(file, 'utf8'));
             } catch (error) {
-                throw new Error(`${file}: not valid JSON (${String(error)}).`);
+                const message = `not valid JSON (${String(error)})`;
+                if (notJson) return notJson(file, message);
+                throw new Error(`${file}: ${message}.`);
             }
             return parse(value, file);
         });
@@ -630,7 +661,11 @@ function main(argv: string[]): number {
     }
     try {
         const cards = readJsonFiles(cardsDir, parseCard);
-        const answers = readJsonFiles(answersDir, parseAnswer);
+        const answers = readJsonFiles(
+            answersDir,
+            parseAnswer,
+            (file, message) => invalidAnswer(undefined, file, [message])
+        );
         const report = renderReport(score(cards, answers));
         if (outputFile) writeFileSync(outputFile, report);
         process.stdout.write(report);

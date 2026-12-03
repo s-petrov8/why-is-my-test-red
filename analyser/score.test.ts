@@ -239,6 +239,50 @@ void describe('score: the confidence rule', () => {
     });
 });
 
+void describe('score: invalid answers', () => {
+    const invalid: Answer = {
+        failing_build: BUILD,
+        groups: [],
+        invalid: ['groups[0].flake is missing.'],
+    };
+
+    void it('counts every fault of an invalid answer as wrong', () => {
+        const result = score([card()], [invalid]);
+        assert.equal(result.faults[0].found, false);
+        assert.equal(result.faults[0].reason, 'invalid answer');
+        assert.deepEqual(result.invalidAnswers, [
+            { failingBuild: BUILD, errors: ['groups[0].flake is missing.'] },
+        ]);
+    });
+
+    void it('still scores the other builds', () => {
+        const other = card({
+            fault_id: 'f02',
+            failing_build: { run_id: '1002' },
+        });
+        const result = score(
+            [card(), other],
+            [invalid, answer([group()], '1002')]
+        );
+        assert.deepEqual(
+            result.faults.map((f) => [f.faultId, f.found, f.reason]),
+            [
+                ['f01', false, 'invalid answer'],
+                ['f02', true, null],
+            ]
+        );
+    });
+
+    void it('lists the errors of each invalid answer in the report', () => {
+        const report = renderReport(score([card()], [invalid]));
+        assert.match(report, /Wrong: 1\./);
+        assert.match(
+            report,
+            /## Answers that don't match schema\/answer\.schema\.json\n\nEach counts as wrong for every fault of its build\.\n\n1001:\n\n- groups\[0\]\.flake is missing\./
+        );
+    });
+});
+
 void describe('score: commit prefixes', () => {
     void it('accepts a prefix of 7 or more characters', () => {
         assert.equal(commitMatches(SHA.slice(0, 7), SHA), true);
@@ -466,16 +510,34 @@ void describe('parseCard and parseAnswer', () => {
     const rawAnswer = (groupFields: Record<string, unknown>): unknown =>
         JSON.parse(
             JSON.stringify({
+                schema_version: 1,
                 failing_build: 1001,
                 groups: [{ ...rawGroup, ...groupFields }],
             })
         );
+    const refuses = (
+        groupFields: Record<string, unknown>,
+        message: RegExp
+    ): void => {
+        const parsed = parseAnswer(rawAnswer(groupFields), 'a.json');
+        assert.deepEqual(parsed.groups, []);
+        assert.match((parsed.invalid ?? []).join('\n'), message);
+    };
 
     void it('reads an answer group without a commit', () => {
         const parsed = parseAnswer(rawAnswer({}), 'a.json');
+        assert.equal(parsed.failing_build, '1001');
         assert.equal(parsed.groups[0].commit, null);
         assert.equal(parsed.groups[0].confidence, 0.8);
         assert.equal(parsed.groups[0].last_passed?.run_id, '1000');
+    });
+
+    void it('reads an answer with no groups', () => {
+        const parsed = parseAnswer(
+            { failing_build: 1001, groups: [] },
+            'a.json'
+        );
+        assert.deepEqual(parsed.groups, []);
     });
 
     void it('reads a group with no last passing run', () => {
@@ -483,20 +545,74 @@ void describe('parseCard and parseAnswer', () => {
         assert.equal(parsed.groups[0].last_passed, null);
     });
 
-    void it('refuses a group without last_passed', () => {
-        assert.throws(
-            () => parseAnswer(rawAnswer({ last_passed: undefined }), 'a.json'),
-            /last_passed is not an object/
+    void it('refuses a group without one of its fields', () => {
+        for (const field of Object.keys(rawGroup)) {
+            refuses(
+                { [field]: undefined },
+                new RegExp(`groups\\[0\\]\\.${field} is missing`)
+            );
+        }
+    });
+
+    void it('refuses a field the schema does not know', () => {
+        refuses({ cause: 'x' }, /groups\[0\]\.cause is not a known field/);
+    });
+
+    void it('refuses a run id given as a string, keeping it as the build', () => {
+        const parsed = parseAnswer(
+            { failing_build: '1001', groups: [] },
+            'a.json'
+        );
+        assert.equal(parsed.failing_build, '1001');
+        assert.match(
+            (parsed.invalid ?? []).join('\n'),
+            /failing_build is "1001", not integer/
         );
     });
 
-    void it('refuses a confidence outside 0 to 1 or missing', () => {
-        for (const confidence of [-0.1, 1.5, '0.8', undefined]) {
-            assert.throws(
-                () => parseAnswer(rawAnswer({ confidence }), 'a.json'),
-                /confidence is not a number from 0 to 1/
-            );
-        }
+    void it('reads an answer written before schema_version as version 1', () => {
+        const parsed = parseAnswer(
+            { failing_build: 1001, groups: [rawGroup] },
+            'a.json'
+        );
+        assert.equal(parsed.invalid, undefined);
+        assert.equal(parsed.groups.length, 1);
+    });
+
+    void it('refuses another schema_version', () => {
+        const parsed = parseAnswer(
+            { schema_version: 2, failing_build: 1001, groups: [] },
+            'a.json'
+        );
+        assert.deepEqual(parsed.invalid, [
+            'schema_version is 2; this checker validates version 1.',
+        ]);
+    });
+
+    void it('takes the failing build of an invalid answer from the file name', () => {
+        const parsed = parseAnswer({ groups: 'none' }, 'answers/1002.json');
+        assert.equal(parsed.failing_build, '1002');
+        assert.match(
+            (parsed.invalid ?? []).join('\n'),
+            /failing_build is missing/
+        );
+        assert.throws(
+            () => parseAnswer({ groups: 'none' }, 'answers/a.json'),
+            /neither the answer nor the file name has a failing build/
+        );
+    });
+
+    void it('refuses a confidence outside 0 to 1 or not a number', () => {
+        refuses({ confidence: -0.1 }, /confidence is -0\.1, below 0/);
+        refuses({ confidence: 1.5 }, /confidence is 1\.5, above 1/);
+        refuses({ confidence: '0.8' }, /confidence is "0\.8", not number/);
+    });
+
+    void it('refuses an unknown verdict in an answer', () => {
+        refuses(
+            { verdict: 'regression' },
+            /verdict is "regression", not one of/
+        );
     });
 
     void it('reads a leaning on an undetermined group', () => {
@@ -514,49 +630,30 @@ void describe('parseCard and parseAnswer', () => {
         });
     });
 
-    void it('refuses a group without the leaning key', () => {
-        assert.throws(
-            () => parseAnswer(rawAnswer({ leaning: undefined }), 'a.json'),
-            /leaning is missing/
-        );
+    void it('refuses a commit on an undetermined or infra group', () => {
+        for (const verdict of ['undetermined', 'infra problem']) {
+            refuses(
+                { verdict, commit: SHA, confidence: 0.4 },
+                /groups\[0\]\.commit is "[0-9a-f]+", not null \(an infra problem or undetermined group has no commit/
+            );
+        }
     });
 
-    void it('refuses a commit on an undetermined group', () => {
-        assert.throws(
-            () =>
-                parseAnswer(
-                    rawAnswer({
-                        verdict: 'undetermined',
-                        commit: SHA,
-                        confidence: 0.4,
-                    }),
-                    'a.json'
-                ),
-            /undetermined group has no commit/
+    void it('refuses a code change without a full commit', () => {
+        refuses(
+            { verdict: 'code change', commit: null },
+            /commit is null, not string \(a code change names its app commit\)/
+        );
+        refuses(
+            { verdict: 'code change', commit: SHA.slice(0, 7) },
+            /commit is "0123456", which does not match/
         );
     });
 
     void it('refuses a last passing run without a test commit', () => {
-        assert.throws(
-            () =>
-                parseAnswer(
-                    rawAnswer({ last_passed: { run_id: 1000, ohrm_sha: SHA } }),
-                    'a.json'
-                ),
-            /last_passed\.test_sha is not a non-empty string/
-        );
-    });
-
-    void it('refuses a last passing run without the ohrm_sha key', () => {
-        assert.throws(
-            () =>
-                parseAnswer(
-                    rawAnswer({
-                        last_passed: { run_id: 1000, test_sha: SHA },
-                    }),
-                    'a.json'
-                ),
-            /last_passed\.ohrm_sha is missing/
+        refuses(
+            { last_passed: { run_id: 1000, ohrm_sha: SHA } },
+            /last_passed\.test_sha is missing/
         );
     });
 
@@ -571,18 +668,35 @@ void describe('parseCard and parseAnswer', () => {
     });
 
     void it('refuses an undetermined leaning', () => {
-        assert.throws(
-            () =>
-                parseAnswer(
-                    rawAnswer({
-                        verdict: 'undetermined',
-                        confidence: 0.4,
-                        leaning: { verdict: 'undetermined', commit: null },
-                    }),
-                    'a.json'
-                ),
-            /leaning\.verdict cannot be undetermined/
+        refuses(
+            {
+                verdict: 'undetermined',
+                confidence: 0.4,
+                leaning: { verdict: 'undetermined', commit: null },
+            },
+            /leaning\.verdict is "undetermined", not one of/
         );
+    });
+
+    void it('refuses a group with no tests, a repeated test or no evidence', () => {
+        refuses({ tests: [] }, /tests has 0 item\(s\), fewer than 1/);
+        refuses({ tests: [A1, A1] }, /tests\[1\] repeats/);
+        refuses({ evidence: [] }, /evidence has 0 item\(s\), fewer than 1/);
+    });
+
+    void it('lists every broken rule in one message', () => {
+        refuses(
+            { confidence: 2, flake: 'no' },
+            /confidence is 2, above 1\.\ngroups\[0\]\.flake is "no", not boolean/
+        );
+    });
+
+    void it('leaves the confidence rule to the score', () => {
+        const parsed = parseAnswer(
+            rawAnswer({ verdict: 'infra problem', confidence: 0.4 }),
+            'a.json'
+        );
+        assert.equal(parsed.groups[0].verdict, 'infra problem');
     });
 });
 
@@ -625,6 +739,9 @@ void describe('command line', () => {
                             ohrm_sha: SHA,
                             test_sha: SHA,
                         },
+                        flake: false,
+                        explanation: 'e',
+                        evidence: ['x'],
                     },
                 ],
             })
@@ -638,6 +755,51 @@ void describe('command line', () => {
         assert.equal(run.status, 0, run.stderr);
         assert.match(run.stdout, /Found: 1\./);
         assert.equal(readFileSync(output, 'utf8'), run.stdout);
+        rmSync(root, { recursive: true, force: true });
+    });
+
+    void it('scores an invalid or unreadable answer as wrong and goes on', () => {
+        const root = mkdtempSync(path.join(tmpdir(), 'score-'));
+        const cardsDir = path.join(root, 'cards');
+        const answersDir = path.join(root, 'answers');
+        mkdirSync(cardsDir);
+        mkdirSync(answersDir);
+        for (const [id, build] of [
+            ['f01', 1001],
+            ['f02', 1002],
+        ] as const) {
+            writeFileSync(
+                path.join(cardsDir, `${id}.json`),
+                JSON.stringify({
+                    fault_id: id,
+                    verdict: 'code change',
+                    commit: SHA,
+                    failing_build: { run_id: build },
+                    failing_tests: [A1],
+                    flake_tests: [],
+                })
+            );
+        }
+        writeFileSync(
+            path.join(answersDir, '1001.json'),
+            JSON.stringify({ failing_build: 1001, groups: [{ tests: [A1] }] })
+        );
+        writeFileSync(path.join(answersDir, '1002.json'), '{ not json');
+        const run = spawnSync(
+            process.execPath,
+            [script, cardsDir, answersDir],
+            {
+                encoding: 'utf8',
+            }
+        );
+        assert.equal(run.status, 0, run.stderr);
+        assert.match(run.stdout, /Found: 0\. Wrong: 2\./);
+        assert.match(
+            run.stdout,
+            /\| f01 \| 1001 \| not found \| invalid answer \|/
+        );
+        assert.match(run.stdout, /groups\[0\]\.verdict is missing/);
+        assert.match(run.stdout, /1002:\n\n- not valid JSON/);
         rmSync(root, { recursive: true, force: true });
     });
 
