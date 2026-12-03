@@ -1,0 +1,199 @@
+# The failure analyser as a reusable workflow. A project calls it from its own listener workflow,
+# pinned to a release:
+#
+#   uses: s-petrov8/why-is-my-test-red/.github/workflows/analyse.yml@v0.1.0
+#
+# It explains a failed run of the calling repo's suite and puts answer.json, reasoning.md and the
+# agent log in the artifact analysis-<run_id>, with reasoning.md in the job summary. It runs the
+# why-is-my-test-red plugin from the same commit as this file, so a project pinned to a release
+# runs that release's skill. The caller's job needs actions: read and contents: read.
+name: Analyse a failed build
+
+on:
+    workflow_call:
+        inputs:
+            run_id:
+                description: Id of the calling repo's failed suite run to analyse
+                required: true
+                type: string
+            model:
+                description: Model passed to claude --model; empty means sonnet
+                required: false
+                type: string
+                default: ''
+            base_url:
+                description: Anthropic-compatible endpoint; empty means Anthropic's own
+                required: false
+                type: string
+                default: ''
+            allow_fork_runs:
+                description: >-
+                    Also analyse runs whose head repo isn't the calling repo, such as a fork's pull request.
+                    Off by default, because the analysis gets the caller's API key while it reads that
+                    run's code and evidence.
+                required: false
+                type: boolean
+                default: false
+        secrets:
+            api_key:
+                description: The API key for the endpoint
+                required: true
+
+permissions:
+    actions: read
+    contents: read
+
+jobs:
+    # A workflow_run listener gets the base repo's secrets even when the run it follows came from
+    # a stranger's pull request, so a run from another head repo is skipped unless the caller opts in.
+    check:
+        runs-on: ubuntu-24.04
+        permissions:
+            actions: read
+        timeout-minutes: 5
+        outputs:
+            analyse: ${{ steps.head.outputs.analyse }}
+        steps:
+            - name: Check the run's head repo
+              id: head
+              env:
+                  GH_TOKEN: ${{ github.token }}
+                  RUN_ID: ${{ inputs.run_id }}
+                  ALLOW_FORK_RUNS: ${{ inputs.allow_fork_runs }}
+              run: |
+                  [[ "$RUN_ID" =~ ^[0-9]+$ ]] || { echo "::error::run_id must be a number: $RUN_ID"; exit 1; }
+                  head="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" --jq '.head_repository.full_name // ""')"
+                  if [[ "$head" == "$GITHUB_REPOSITORY" || "$ALLOW_FORK_RUNS" == "true" ]]; then
+                      echo "analyse=true" >> "$GITHUB_OUTPUT"
+                  else
+                      echo "analyse=false" >> "$GITHUB_OUTPUT"
+                      msg="Run $RUN_ID comes from ${head:-an unknown repo}, not $GITHUB_REPOSITORY, so it is not analysed. The caller's allow_fork_runs input turns this check off."
+                      echo "::notice::$msg"
+                      echo "$msg" >> "$GITHUB_STEP_SUMMARY"
+                  fi
+
+    analyse:
+        needs: check
+        if: needs.check.outputs.analyse == 'true'
+        runs-on: ubuntu-24.04
+        timeout-minutes: 50
+        concurrency:
+            group: why-is-my-test-red-analyse-${{ inputs.run_id }}
+        env:
+            RUN_ID: ${{ inputs.run_id }}
+            # Where the why-is-my-test-red plugin is checked out.
+            PLUGIN_DIR: ${{ github.workspace }}/why-is-my-test-red
+        steps:
+            # job.workflow_* name this file's repo and commit; github.* would name the caller's.
+            - uses: actions/checkout@v7
+              with:
+                  repository: ${{ job.workflow_repository }}
+                  ref: ${{ job.workflow_sha }}
+                  path: why-is-my-test-red
+                  persist-credentials: false
+
+            - uses: actions/setup-node@v7
+              with:
+                  node-version-file: why-is-my-test-red/.nvmrc
+
+            - name: Install Claude Code
+              run: npm install --global @anthropic-ai/claude-code@2.1.126
+
+            # The subprocess env scrub runs every shell command of the agent in Claude Code's
+            # sandbox, which needs bubblewrap and socat.
+            - name: Install the sandbox's tools
+              run: |
+                  sudo apt-get update -qq
+                  sudo apt-get install -y -qq bubblewrap socat
+                  if ! bwrap --unshare-user --unshare-pid --dev-bind / / true; then
+                      # Ubuntu 24.04 restricts unprivileged user namespaces through AppArmor.
+                      sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+                      bwrap --unshare-user --unshare-pid --dev-bind / / true
+                  fi
+
+            - name: Make the working folder
+              env:
+                  GH_TOKEN: ${{ github.token }}
+              run: |
+                  mkdir "$RUNNER_TEMP/analysis"
+                  echo "WORK_DIR=$RUNNER_TEMP/analysis" >> "$GITHUB_ENV"
+                  # Lets the analyser's git clone of a private calling repo use the job's token.
+                  gh auth setup-git
+
+            - name: Run the analyser
+              timeout-minutes: 40
+              env:
+                  GH_TOKEN: ${{ github.token }}
+                  ANTHROPIC_API_KEY: ${{ secrets.api_key }}
+                  MODEL: ${{ inputs.model || 'sonnet' }}
+                  BASE_URL: ${{ inputs.base_url }}
+                  CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1'
+                  # Strips the API key from the agent's shell commands, which read the run's evidence,
+                  # and runs each of them sandboxed. GH_TOKEN stays, so gh and git keep the job's token.
+                  CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: '1'
+                  # The sandbox lets commands write only under the session's folder, the working
+                  # folder, and reach only GitHub, where artifacts and logs come from blob storage.
+                  SANDBOX: >-
+                      {"sandbox": {"network": {"allowedDomains": ["github.com", "*.github.com",
+                      "*.githubusercontent.com", "*.blob.core.windows.net"]}}}
+              run: |
+                  if [ -n "$BASE_URL" ]; then
+                      # Another provider serves only its own models, so background calls use the same one.
+                      export ANTHROPIC_BASE_URL="$BASE_URL" ANTHROPIC_DEFAULT_HAIKU_MODEL="$MODEL"
+                  fi
+                  cd "$WORK_DIR"
+                  # A plugin's agent goes by <plugin>:<agent>.
+                  claude -p --settings "$SANDBOX" --plugin-dir "$PLUGIN_DIR" --agent why-is-my-test-red:failure-analyser \
+                      --model "$MODEL" --effort medium \
+                      --tools Bash,Read,Write --strict-mcp-config \
+                      --permission-mode bypassPermissions --allowedTools Bash,Read,Write \
+                      --output-format stream-json --verbose \
+                      "Explain why CI run $RUN_ID of $GITHUB_REPOSITORY failed. Your working folder is $WORK_DIR." \
+                      > "$RUNNER_TEMP/agent-log.jsonl"
+
+            # A malformed answer fails the job, with its errors in the job summary
+            # and in answer-check.txt in the artifact; the summary and upload still run.
+            - name: Check the answer against the schema
+              run: |
+                  mkdir -p "$RUNNER_TEMP/upload"
+                  CHECK="$RUNNER_TEMP/upload/answer-check.txt"
+                  if node "$PLUGIN_DIR/skills/failure-analyser/scripts/check-answer.ts" "$WORK_DIR/answer.json" > "$CHECK" 2>&1; then
+                      cat "$CHECK"
+                      rm "$CHECK"
+                  else
+                      cat "$CHECK"
+                      {
+                          echo "## answer.json does not match the schema"
+                          echo
+                          echo '```text'
+                          cat "$CHECK"
+                          echo '```'
+                          echo
+                      } >> "$GITHUB_STEP_SUMMARY"
+                      exit 1
+                  fi
+
+            - name: Write the summary
+              if: ${{ !cancelled() }}
+              run: |
+                  {
+                      echo "## Analysis of run [$RUN_ID]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$RUN_ID)"
+                      echo
+                      if [ -f "$WORK_DIR/reasoning.md" ]; then
+                          cat "$WORK_DIR/reasoning.md"
+                      else
+                          echo "The analyser wrote no reasoning.md. See the agent log in the artifact."
+                      fi
+                  } >> "$GITHUB_STEP_SUMMARY"
+                  mkdir -p "$RUNNER_TEMP/upload"
+                  cp "$RUNNER_TEMP/agent-log.jsonl" "$RUNNER_TEMP/upload/" 2>/dev/null || true
+                  cp "$WORK_DIR/answer.json" "$WORK_DIR/reasoning.md" "$RUNNER_TEMP/upload/" 2>/dev/null || true
+
+            - name: Upload the answer
+              if: ${{ !cancelled() }}
+              uses: actions/upload-artifact@v7
+              with:
+                  name: analysis-${{ inputs.run_id }}
+                  path: ${{ runner.temp }}/upload/
+                  if-no-files-found: warn
+                  retention-days: 30

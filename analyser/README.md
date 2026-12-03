@@ -33,7 +33,7 @@ The skill runs its scripts from the plugin, as `${CLAUDE_SKILL_DIR}/scripts/<nam
 Claude Code names a plugin's agent and skill `<plugin>:<name>`, so both are `why-is-my-test-red:failure-analyser`. The agent runs the skill on Sonnet with only Bash, Read and Write. With no other tools to describe, a run starts at about 8 k tokens instead of 55 k. Run it with `--plugin-dir` set to a checkout of this repo, from an empty working folder:
 
 ```bash
-claude -p --plugin-dir <checkout of this repo> --agent why-is-my-test-red:failure-analyser --model sonnet --effort medium --tools Bash,Read,Write --strict-mcp-config --permission-mode bypassPermissions "Explain why CI run <run id> of s-petrov8/why-is-my-test-red failed. Your working folder is <empty folder>."
+claude -p --plugin-dir <checkout of this repo> --agent why-is-my-test-red:failure-analyser --model sonnet --effort medium --tools Bash,Read,Write --strict-mcp-config --permission-mode bypassPermissions "Explain why CI run <run id> of <owner/repo> failed. Your working folder is <empty folder>."
 ```
 
 A `claude` session started from the command line with the same `--plugin-dir` can also run it as a subagent of type `why-is-my-test-red:failure-analyser`, which preloads the skill. That session needs Bash, Read and Write itself, because a subagent gets only tools its parent has.
@@ -47,9 +47,80 @@ claude plugin marketplace add s-petrov8/why-is-my-test-red
 claude plugin install why-is-my-test-red@why-is-my-test-red
 ```
 
+## Plugging a project in
+
+A project runs the analyser in its own CI through three pieces.
+
+**The config**, `.github/why-is-my-test-red.yml` in the project's repo, as described under Inputs below.
+
+**The evidence.** Each job of the suite uploads its reports, app logs and build record with the `upload-evidence` action, pinned to the same release as the workflow below, after the tests run and whether they passed or not:
+
+```yaml
+- uses: s-petrov8/why-is-my-test-red/.github/actions/upload-evidence@v0.1.0
+  if: ${{ !cancelled() }}
+  with:
+      app-repo: https://github.com/<owner>/<app repository>
+      app-ref: <the branch, tag or commit of the app that was built>
+      run: 1
+```
+
+The action's own inputs, in `.github/actions/upload-evidence/action.yml`, name the report and log folders when they differ from Playwright's defaults. It needs Node 22.18 or later on the runner.
+
+**The listener**, a workflow in the project that calls the reusable workflow `.github/workflows/analyse.yml` when the suite fails. `workflows` holds the suite workflow's `name:`:
+
+```yaml
+name: Analyse failure
+
+on:
+    workflow_run:
+        workflows: [<suite workflow name>]
+        types: [completed]
+    workflow_dispatch:
+        inputs:
+            run_id:
+                description: Id of the suite run to analyse
+                required: true
+
+permissions: {}
+
+jobs:
+    analyse:
+        if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'failure'
+        permissions:
+            actions: read
+            contents: read
+        uses: s-petrov8/why-is-my-test-red/.github/workflows/analyse.yml@v0.1.0
+        with:
+            run_id: ${{ inputs.run_id || format('{0}', github.event.workflow_run.id) }}
+            model: ${{ vars.ANALYSER_MODEL }}
+            base_url: ${{ vars.ANALYSER_BASE_URL }}
+        secrets:
+            api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+```
+
+This repo's own listener, `.github/workflows/analyse-failure.yml`, is the same with `uses: ./.github/workflows/analyse.yml`, plus the variable `ANALYSE_ON_FAILURE`, whose value `false` stops the automatic run.
+
+The reusable workflow takes:
+
+- `run_id`, required: the failed run of the calling repo to explain.
+- `model`: the model passed to `claude --model`; empty means `sonnet`.
+- `base_url`: an Anthropic-compatible endpoint; empty means Anthropic's own.
+- `allow_fork_runs`, default `false`: also analyse a run whose head repo isn't the calling repo.
+- the secret `api_key`: the key for the endpoint.
+
+The project sets the secret `ANTHROPIC_API_KEY` and, optionally, the variables `ANALYSER_MODEL` and `ANALYSER_BASE_URL`.
+
+The workflow analyses a run of the calling repo, through `gh` with the job's own token, so the listener's job grants `actions: read` and `contents: read`. It checks out this plugin at the commit the caller pinned, read from `job.workflow_repository` and `job.workflow_sha`, so a project on `v0.1.0` runs `v0.1.0`'s skill. The answer goes only to the run: `answer.json`, `reasoning.md` and the agent log in the artifact `analysis-<run_id>`, and `reasoning.md` in the job summary. An `answer.json` that fails the schema check fails the job, with the errors in the summary and in `answer-check.txt` in the artifact.
+
+The agent's shell commands run without the API key: the step sets `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB`, which strips credentials from Claude Code's subprocesses and leaves `GH_TOKEN` in place for `gh` and `git`. On Linux it also runs every command in Claude Code's sandbox, so the workflow installs `bubblewrap` and `socat`, starts the agent in its working folder, the only folder the commands can write to, and allows network access only to GitHub's hosts and the blob storage its artifacts and logs come from.
+
+The analyser reads every repo through the job's token, which reaches only the calling repo. So a private app repo is supported only when it is the calling repo itself; a private app repo elsewhere can't be cloned yet. A public app repo needs no token.
+
+A `workflow_run` listener gets the base repo's secrets even when the run it follows came from a stranger's pull request, and the analyser reads that run's code and evidence with the API key in reach. So the workflow first reads the run's head repo, and when it isn't the calling repo it skips the analysis with a notice in the summary, unless the caller sets `allow_fork_runs: true`.
+
 ## Inputs
 
-The analyser gets one thing: the failing build's run id. The test repo is always `s-petrov8/why-is-my-test-red`.
+The analyser gets two things: the failing build's run id and the test repo, the `owner/repo` the run belongs to.
 
 The test repo's `.github/why-is-my-test-red.yml` tells the analyser where things are:
 

@@ -1,6 +1,6 @@
 ---
 name: failure-analyser
-description: Use only when asked to explain why a CI build of the OrangeHRM suite failed, given the failing build's run id; it reads that build's evidence, finds where each failing test last passed in the CI history, compares the code and writes answer.json with verdicts and a short reasoning.md. Never for writing, fixing, reviewing or debugging tests, page objects, fixtures or any other scaffold work in this repo (see `debugging` and `ai-native-workflow`).
+description: Use only when asked to explain why a CI build of a project's test suite failed, given the failing build's run id and repo; it reads that build's evidence, finds where each failing test last passed in the CI history, compares the code and writes answer.json with verdicts and a short reasoning.md. Never for writing, fixing, reviewing or debugging tests, page objects, fixtures or any other scaffold work in this repo (see `debugging` and `ai-native-workflow`).
 ---
 
 # Failure analyser
@@ -10,8 +10,9 @@ Explain why the tests of one CI build failed. Sort the failing tests into groups
 ## Inputs
 
 - **Failing run id**: the build to explain.
+- **Test repo**: the `owner/repo` whose CI run it is, as the prompt names it: "Explain why CI run <id> of <owner/repo> failed".
 
-The test repo is always `s-petrov8/why-is-my-test-red`. Its config, `.github/why-is-my-test-red.yml`, names the workflow whose runs are the builds, the artifact prefix, the test code's paths and the app log files; step 2 reads it. The app repo and the app commit come from the failing build's own evidence. If the run id is missing, ask for it and stop.
+The test repo's config, `.github/why-is-my-test-red.yml`, names the workflow whose runs are the builds, the artifact prefix, the test code's paths and the app log files; step 2 reads it. The app repo and the app commit come from the failing build's own evidence. If the run id or the test repo is missing, ask for it and stop.
 
 ## Rules
 
@@ -48,7 +49,7 @@ Each turn costs time, so batch the reading. Put commands that don't depend on ea
 ### 1. Download the failing build
 
 ```bash
-TEST_REPO=s-petrov8/why-is-my-test-red
+TEST_REPO=<owner/repo>
 FAILING=<failing run id>
 gh run view "$FAILING" -R "$TEST_REPO" --json databaseId,headSha,headBranch,conclusion,createdAt,jobs > run-failing.json
 timeout 180 gh run download "$FAILING" -R "$TEST_REPO" -D evidence/failing
