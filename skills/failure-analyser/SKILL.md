@@ -102,12 +102,12 @@ The id is `<spec path> > <describe titles> > <test title>`, joined with `>` and 
 The spec path in an id is relative to the folder of the Playwright config, which need not be the repo root: a suite under `e2e/` with `e2e/playwright.config.ts` has ids starting `tests/...` for the repo file `e2e/tests/...`. Find that folder in the test repo at the failing `test_sha`:
 
 ```bash
-git -C repos/tests ls-tree -r --name-only <failing test_sha> \
-    | node "${CLAUDE_SKILL_DIR}/scripts/test-root.ts" evidence/failing/"$(jq -r .artifact_prefix config.json)"1/json-report/results.json > test-root.txt
-TEST_ROOT=$(cat test-root.txt); echo "test root: '${TEST_ROOT}'"
+git -C repos/tests ls-tree -r -z --name-only <failing test_sha> \
+    | node "${CLAUDE_SKILL_DIR}/scripts/test-root.ts" evidence/failing/"$(jq -r .artifact_prefix config.json)"1/json-report/results.json "$TEST_REPO" > test-root.txt
+echo "exit $?"; TEST_ROOT=$(cat test-root.txt); echo "test root: '${TEST_ROOT}'"
 ```
 
-`TEST_ROOT` is empty for a config at the repo root, else the folder with a trailing `/`. Shell variables don't outlive one command, so start each later command that uses it with `TEST_ROOT=$(cat test-root.txt)`. The spec's repo path is `${TEST_ROOT}<spec path>`. Use the repo path wherever git or `test_paths` is involved, as in `git log -- "${TEST_ROOT}<spec path>"`, `git show "<sha>:${TEST_ROOT}<spec path>"` or matching a diff's file names, and the id everywhere in `answer.json`.
+`TEST_ROOT` is empty for a config at the repo root, else the folder with a trailing `/`. Exit 3 means more than one folder of the repo fits the report and nothing in the evidence tells them apart; the script names the candidates and doesn't guess. Then try each candidate in the git commands below, keep the one whose paths exist at `test_sha`, say in each group's evidence that the test root was ambiguous, and lower the confidence. Shell variables don't outlive one command, so start each later command that uses it with `TEST_ROOT=$(cat test-root.txt)`. The spec's repo path is `${TEST_ROOT}<spec path>`. Use the repo path wherever git or `test_paths` is involved, as in `git log -- "${TEST_ROOT}<spec path>"`, `git show "<sha>:${TEST_ROOT}<spec path>"` or matching a diff's file names, and the id everywhere in `answer.json`.
 
 Every test that failed in any run of the failing build must end up in exactly one group. Note for each one whether it failed in some runs of the build and passed in others.
 
@@ -125,7 +125,7 @@ jq -r --arg prefix "$TEST_ROOT" '(.config.configFile | sub("[^/]*$"; "")) as $ro
   evidence/failing/<artifact_prefix>1/json-report/results.json
 ```
 
-The `at` frames are repo paths, with `TEST_ROOT` in front. When the message doesn't show the cause, read the rest of that test's result: `.error.snippet`, `[.steps[]?.title]`, `stdout` and `stderr`. Then read its files under `test-results/<folder>/`:
+The `at` frames are repo paths, with `TEST_ROOT` in front. Read the test source, and the page objects, fixtures and helpers it imports, at their repo paths too: `git -C repos/tests show "<test_sha>:${TEST_ROOT}<spec path>"`, and an import resolved against the spec's repo folder. When the message doesn't show the cause, read the rest of that test's result: `.error.snippet`, `[.steps[]?.title]`, `stdout` and `stderr`. Then read its files under `test-results/<folder>/`:
 
 - `error-context.md`: the error and the test source; for UI tests also the page as an accessibility snapshot at the moment of failure.
 - `trace.zip`: unzip it into the working folder. `*.network` files hold every request and response, with URL, method and status; response bodies are under `resources/`, named by the `_sha1` in the entry. `*.trace` files hold the actions and console messages.

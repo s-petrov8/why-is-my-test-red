@@ -165,10 +165,10 @@ node skills/failure-analyser/scripts/failing-tests.ts evidence-run-1/json-report
 
 The mutator and the analyser both use it, so their ids always match.
 
-The config's folder is the repo root here, so an id's spec path is also its repo path. A suite whose config sits in a subfolder, such as `e2e/playwright.config.ts`, has ids relative to `e2e/`. `test-root.ts` finds that folder from the report's config path and the test repo's file list, and the analyser puts it in front of an id's spec path wherever it reads git:
+The config's folder is the repo root here, so an id's spec path is also its repo path. A suite whose config sits in a subfolder, such as `e2e/playwright.config.ts`, has ids relative to `e2e/`. `test-root.ts` finds that folder from the report's config path and the test repo's file list. When several of the repo's configs fit, it keeps the folder that holds the report's spec files, then the one the GitHub Actions checkout folder (`<repo name>/<repo name>/`) points at, and otherwise exits 3 naming the candidates. The analyser puts it in front of an id's spec path wherever it reads git:
 
 ```bash
-git ls-tree -r --name-only HEAD | node skills/failure-analyser/scripts/test-root.ts evidence-run-1/json-report/results.json
+git ls-tree -r -z --name-only HEAD | node skills/failure-analyser/scripts/test-root.ts evidence-run-1/json-report/results.json <owner/repo>
 ```
 
 ## Analyser answer
