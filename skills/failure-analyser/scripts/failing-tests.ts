@@ -1,6 +1,8 @@
 /**
  * Prints the id of every failing test in a Playwright JSON report, one per
- * line. Answers name tests by these ids.
+ * line. Answers name tests by these ids. A spec path in an id is relative to
+ * the Playwright config's folder; test-root.ts gives that folder's path in the
+ * test repo.
  *
  * Usage: node skills/failure-analyser/scripts/failing-tests.ts <json-report/results.json>
  */
@@ -39,7 +41,7 @@ export interface Report {
 
 /**
  * Builds a test's canonical id.
- * @param specPath - the spec file's path from the repo root, with `/`
+ * @param specPath - the spec file's path from the Playwright config's folder, with `/`
  * @param describeTitles - the titles of the enclosing `describe` blocks, outermost first
  * @param title - the test's own title
  * @returns `<spec path> > <describe titles> > <test title>`
@@ -76,7 +78,7 @@ export function failingTestIds(report: Report): string[] {
             'The report has no config.rootDir or config.configFile, so spec paths cannot be resolved.'
         );
     }
-    const repoRoot = path.posix.dirname(toPosix(configFile));
+    const configDir = path.posix.dirname(toPosix(configFile));
     const testDir = toPosix(rootDir);
     const ids = new Set<string>();
 
@@ -84,7 +86,7 @@ export function failingTestIds(report: Report): string[] {
         for (const spec of suite.specs ?? []) {
             if (!(spec.tests ?? []).some(isFailing)) continue;
             const specPath = path.posix.relative(
-                repoRoot,
+                configDir,
                 path.posix.join(testDir, toPosix(spec.file))
             );
             ids.add(testId(specPath, describeTitles, spec.title));
