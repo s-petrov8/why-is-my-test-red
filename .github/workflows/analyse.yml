@@ -1,7 +1,7 @@
 # The failure analyser as a reusable workflow. A project calls it from its own listener workflow,
 # pinned to a release:
 #
-#   uses: s-petrov8/why-is-my-test-red/.github/workflows/analyse.yml@v0.1.0
+#   uses: s-petrov8/why-is-my-test-red/.github/workflows/analyse.yml@v0.1.1
 #
 # It explains a failed run of the calling repo's suite and puts answer.json, reasoning.md and the
 # agent log in the artifact analysis-<run_id>, with reasoning.md in the job summary. It runs the

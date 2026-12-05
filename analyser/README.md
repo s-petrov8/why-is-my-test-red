@@ -57,7 +57,7 @@ A project runs the analyser in its own CI through three pieces.
 **The evidence.** Each job of the suite uploads its reports, app logs and build record with the `upload-evidence` action, pinned to the same release as the workflow below, after the tests run and whether they passed or not:
 
 ```yaml
-- uses: s-petrov8/why-is-my-test-red/.github/actions/upload-evidence@v0.1.0
+- uses: s-petrov8/why-is-my-test-red/.github/actions/upload-evidence@v0.1.1
   if: ${{ !cancelled() }}
   with:
       app-repo: https://github.com/<owner>/<app repository>
@@ -90,7 +90,7 @@ jobs:
         permissions:
             actions: read
             contents: read
-        uses: s-petrov8/why-is-my-test-red/.github/workflows/analyse.yml@v0.1.0
+        uses: s-petrov8/why-is-my-test-red/.github/workflows/analyse.yml@v0.1.1
         with:
             run_id: ${{ inputs.run_id || format('{0}', github.event.workflow_run.id) }}
             model: ${{ vars.ANALYSER_MODEL }}
