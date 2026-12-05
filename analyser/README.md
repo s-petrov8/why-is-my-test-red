@@ -99,7 +99,7 @@ jobs:
             api_key: ${{ secrets.ANTHROPIC_API_KEY }}
 ```
 
-This repo's own listener, `.github/workflows/analyse-failure.yml`, is the same with `uses: ./.github/workflows/analyse.yml`, plus the variable `ANALYSE_ON_FAILURE`, whose value `false` stops the automatic run.
+A listener can add a condition on a repository variable, such as `ANALYSE_ON_FAILURE` set to `false`, to stop the automatic run.
 
 The reusable workflow takes:
 
