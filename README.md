@@ -1,56 +1,40 @@
 # why-is-my-test-red
 
-A learning project: a tool that explains why a test failed in CI. It will give each failure a verdict with evidence, using test output, application logs and what changed since the last passing build.
+A Claude Code plugin that explains why a CI build's Playwright tests failed. It groups the failing tests by cause and gives each group a verdict, a confidence and evidence from the build's test output and application logs, the CI history and the commits between the last passing build and the failing one.
 
-This repo holds the system the analyser examines, a Playwright suite running against a private OrangeHRM, and a first draft of the analyser. `analyser/README.md` describes the analyser, its answer format and how it is evaluated.
+`analyser/README.md` describes the analyser, its config, the evidence a build uploads, the answer format and how it is evaluated. An example project that uses it, a Playwright suite against OrangeHRM, lives in [s-petrov8/orangehrm](https://github.com/s-petrov8/orangehrm) under `e2e/`.
 
 ## What's here
 
-- `tests/`, `pages/`, `fixtures/`, `helpers/`: the Playwright and TypeScript suite, copied from [playwright-qa-portfolio](https://github.com/s-petrov8/playwright-qa-portfolio).
-- `infra/`: starts OrangeHRM and MariaDB with Docker Compose and installs OrangeHRM unattended.
-- `.github/workflows/orangehrm-suite.yml`: runs the suite, one fresh instance per run, and uploads the test report and application logs.
-- `.claude-plugin/`, `agents/`, `skills/failure-analyser/`: the analyser as a Claude Code plugin, with the scripts its skill runs.
-- `analyser/`: the formats the analyser uses and how it is evaluated.
+- `.claude-plugin/`: the plugin manifest and a one-plugin marketplace.
+- `agents/failure-analyser.md`: the agent that runs the skill.
+- `skills/failure-analyser/`: the analyser's method, `SKILL.md`, and the scripts it runs, with their unit tests.
+- `schema/answer.schema.json`: the contract for the `answer.json` the analyser writes.
+- `.github/workflows/analyse.yml`: a reusable workflow that runs the analyser on a failed build of the calling repo.
+- `.github/actions/upload-evidence/`: the action a project's builds use to upload the evidence the analyser reads.
+- `.github/workflows/ci.yml`: runs the script tests, the type check and the format check, and lints the workflows.
 
-## Run it
+## Use it
 
-In GitHub Actions, run **OrangeHRM suite** by hand and choose the OrangeHRM version, the number of runs and whether to use debug logging.
+Run it from an empty working folder, with `--plugin-dir` set to a checkout of this repo:
 
-Locally, this starts an instance on port 8080 and runs the suite against it. It needs Node, Docker, `curl`, `openssl` and `envsubst` (from `gettext`), and the suite can run more than once against one instance. On Linux, add `--with-deps` to the Chromium install.
+```bash
+claude -p --plugin-dir <checkout> --agent why-is-my-test-red:failure-analyser --model sonnet --effort medium --tools Bash,Read,Write --strict-mcp-config --permission-mode bypassPermissions "Explain why CI run <run id> of <owner/repo> failed. Your working folder is <empty folder>."
+```
+
+In CI, a project calls `.github/workflows/analyse.yml` from a listener workflow, pinned to a release. `analyser/README.md` has the setup.
+
+## Develop
+
+Needs Node 22.18 or later.
 
 ```bash
 npm ci
-npx playwright install chromium
-
-export DB_ROOT_PASSWORD="$(openssl rand -hex 16)"
-export ADMIN_USERNAME=Admin
-export ADMIN_PASSWORD="Local-$(openssl rand -hex 12)-Aa1"
-
-COMPOSE_PROJECT_NAME=ohrm-a infra/start-orangehrm.sh
-APP_URL=http://localhost:8080 API_URL=http://localhost:8080 npx playwright test
+npm test
+npm run typecheck
+npm run format:check
 ```
 
-### Run several instances at once
+## License
 
-Give each instance its own Compose project and port. Without a project name, every checkout uses the project `infra` and they replace each other's containers, so outside CI the start script refuses to run without one.
-
-Run each suite from its own git worktree, because `.auth/`, `test-results/` and `playwright-report/` belong to the checkout, and a new worktree needs its own `npm ci`. Run all of this in a shell where the three `export` lines above are set: the start script installs the instance with those values, and the suite signs in with the same admin credentials.
-
-```bash
-git worktree add ../ohrm-b
-cd ../ohrm-b
-npm ci
-
-COMPOSE_PROJECT_NAME=ohrm-b OHRM_PORT=8081 infra/start-orangehrm.sh
-APP_URL=http://localhost:8081 API_URL=http://localhost:8081 npx playwright test
-```
-
-Remove an instance and its data by its project name, from the root of a checkout:
-
-```bash
-COMPOSE_PROJECT_NAME=ohrm-b docker compose -f infra/docker-compose.yml down -v
-```
-
-## Credits
-
-The suite is built on Ivan Davidov's Playwright scaffold, and its agent rules and skills come from [agentic-playwright](https://github.com/idavidov13/agentic-playwright) v2.0.1 (MIT). `NOTICE.md` lists its third-party components. OrangeHRM is [a separate GPL-3.0 project](https://github.com/orangehrm/orangehrm), pulled as a Docker image and not included in this repo.
+MIT, see `LICENSE`.

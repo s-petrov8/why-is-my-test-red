@@ -8,14 +8,6 @@ import { fileURLToPath } from 'node:url';
 import { parseConfig, parseYaml } from './config.ts';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const REPO_CONFIG = path.join(
-    HERE,
-    '..',
-    '..',
-    '..',
-    '.github',
-    'why-is-my-test-red.yml'
-);
 
 const BLOCK = `# a comment
 test_workflow: suite.yml
@@ -92,20 +84,25 @@ void describe('parseConfig', () => {
         assert.throws(() => parseYaml('  indented: x\n'), /unexpected indent/);
     });
 
-    void it("reads this repo's own config", () => {
-        const result = spawnSync(process.execPath, [
-            path.join(HERE, 'config.ts'),
-            REPO_CONFIG,
-        ]);
-        assert.equal(result.status, 0, result.stderr.toString());
-        const config = JSON.parse(result.stdout.toString());
-        assert.equal(config.test_workflow, 'orangehrm-suite.yml');
-        assert.equal(config.artifact_prefix, 'evidence-run-');
-        assert.ok(config.test_paths.includes('tests/**'));
-        assert.deepEqual(
-            config.logs.map((log: { path: string }) => log.path),
-            ['app-logs/containers.log', 'app-logs/orangehrm/orangehrm.log']
-        );
+    void it('prints a config file as JSON on the command line', () => {
+        const dir = mkdtempSync(path.join(tmpdir(), 'config-'));
+        try {
+            const file = path.join(dir, 'config.yml');
+            writeFileSync(file, BLOCK);
+            const result = spawnSync(process.execPath, [
+                path.join(HERE, 'config.ts'),
+                file,
+            ]);
+            assert.equal(result.status, 0, result.stderr.toString());
+            const config = JSON.parse(result.stdout.toString());
+            assert.equal(config.test_workflow, 'suite.yml');
+            assert.deepEqual(
+                config.logs.map((log: { path: string }) => log.path),
+                ['app-logs/containers.log', 'app-logs/app.log']
+            );
+        } finally {
+            rmSync(dir, { recursive: true, force: true });
+        }
     });
 });
 

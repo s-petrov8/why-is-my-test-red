@@ -27,7 +27,7 @@ schema/
 - `skills/failure-analyser/scripts/test-root.ts`: prints the Playwright config's folder in the test repo, the prefix that turns a test id's spec path into a repo path.
 - `skills/failure-analyser/scripts/config.ts`: prints a project's analyser config, `.github/why-is-my-test-red.yml`, as JSON.
 - `skills/failure-analyser/scripts/check-answer.ts`: checks an `answer.json` against the answer schema, `schema/answer.schema.json`, with the small validator in `json-schema.ts` beside it.
-- `*.test.ts`: unit tests for all of them, run with `npm run test:analyser`.
+- `*.test.ts`: unit tests for all of them, run with `npm test`.
 
 The skill runs its scripts from the plugin, as `${CLAUDE_SKILL_DIR}/scripts/<name>.ts`. Claude Code fills in that path when a session loads the skill with the Skill tool. The agent's own text names the plugin root as `${CLAUDE_PLUGIN_ROOT}`, which Claude Code fills in, and tells the agent to use it wherever the skill's text still holds the placeholder, as it does when the agent reads `SKILL.md` with the Read tool or gets the skill preloaded. Neither variable is set in the shell. From the repo it analyses, the analyser takes only the config.
 
@@ -99,7 +99,7 @@ jobs:
             api_key: ${{ secrets.ANTHROPIC_API_KEY }}
 ```
 
-This repo's own listener, `.github/workflows/analyse-failure.yml`, is the same with `uses: ./.github/workflows/analyse.yml`, plus the variable `ANALYSE_ON_FAILURE`, whose value `false` stops the automatic run.
+A listener can add a condition on a repository variable, such as `ANALYSE_ON_FAILURE` set to `false`, to stop the automatic run.
 
 The reusable workflow takes:
 
@@ -125,9 +125,9 @@ The analyser gets two things: the failing build's run id and the test repo, the 
 
 The test repo's `.github/why-is-my-test-red.yml` tells the analyser where things are:
 
-- `test_workflow`: the workflow file whose runs are the builds, `orangehrm-suite.yml`.
+- `test_workflow`: the workflow file whose runs are the builds, such as `orangehrm-suite.yml`.
 - `artifact_prefix`: each run's artifact is this prefix and the run number, `evidence-run-N`.
-- `test_paths`: the test code, as git pathspecs. A change under them is a test change; when the app and the tests share a repo, a commit outside them is an app change. In this repo the test repo holds only test code, `infra/**` included.
+- `test_paths`: the test code, as git pathspecs. A change under them is a test change; when the app and the tests share a repo, a commit outside them is an app change.
 - `logs`: each app log in an artifact, with a line on what it holds.
 
 The analyser reads the config at the failing build's test commit, so an old build is read with the config it had. A test commit older than the file is read with the config on the default branch.
