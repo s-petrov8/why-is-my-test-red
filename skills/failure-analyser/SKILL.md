@@ -1,6 +1,6 @@
 ---
 name: failure-analyser
-description: Use only when asked to explain why a CI build of a project's test suite failed, given the failing build's run id and repo; it reads that build's evidence, finds where each failing test last passed in the CI history, compares the code and writes answer.json with verdicts and a short reasoning.md. Never for writing, fixing, reviewing or debugging tests, page objects, fixtures or any other scaffold work in this repo (see `debugging` and `ai-native-workflow`).
+description: Use only when asked to explain why a CI build of a project's test suite failed, given the failing build's run id and repo; it reads that build's evidence, finds where each failing test last passed in the CI history, compares the code and writes answer.json with verdicts and a short reasoning.md. Never for writing, fixing, reviewing or debugging tests, page objects, fixtures or any other scaffold work.
 ---
 
 # Failure analyser
