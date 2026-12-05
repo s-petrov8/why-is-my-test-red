@@ -24,6 +24,7 @@ schema/
 ```
 
 - `skills/failure-analyser/scripts/failing-tests.ts`: prints the id of every failing test in a Playwright JSON report.
+- `skills/failure-analyser/scripts/test-root.ts`: prints the Playwright config's folder in the test repo, the prefix that turns a test id's spec path into a repo path.
 - `skills/failure-analyser/scripts/config.ts`: prints a project's analyser config, `.github/why-is-my-test-red.yml`, as JSON.
 - `skills/failure-analyser/scripts/check-answer.ts`: checks an `answer.json` against the answer schema, `schema/answer.schema.json`, with the small validator in `json-schema.ts` beside it.
 - `*.test.ts`: unit tests for all of them, run with `npm run test:analyser`.
@@ -147,7 +148,7 @@ Each build uploads one artifact per run, `evidence-run-N`, through `.github/acti
 Answers name a test this way, and the evaluation's cards and scorer use the same ids:
 
 ```text
-<spec path from the repo root> > <describe titles> > <test title>
+<spec path from the Playwright config's folder> > <describe titles> > <test title>
 ```
 
 The parts are joined with `>` and a space on each side, the project name is left out, and a test outside any `describe` has just the path and the title. For example:
@@ -163,6 +164,12 @@ node skills/failure-analyser/scripts/failing-tests.ts evidence-run-1/json-report
 ```
 
 The mutator and the analyser both use it, so their ids always match.
+
+The config's folder is the repo root here, so an id's spec path is also its repo path. A suite whose config sits in a subfolder, such as `e2e/playwright.config.ts`, has ids relative to `e2e/`. `test-root.ts` finds that folder from the report's config path and the test repo's file list, and the analyser puts it in front of an id's spec path wherever it reads git:
+
+```bash
+git ls-tree -r --name-only HEAD | node skills/failure-analyser/scripts/test-root.ts evidence-run-1/json-report/results.json
+```
 
 ## Analyser answer
 

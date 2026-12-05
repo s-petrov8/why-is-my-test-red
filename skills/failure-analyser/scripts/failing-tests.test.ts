@@ -50,7 +50,7 @@ void describe('testId', () => {
 });
 
 void describe('failingTestIds', () => {
-    void it('lists failed and timed-out tests with their path from the repo root', () => {
+    void it('lists failed and timed-out tests with their path from the config folder', () => {
         const ids = failingTestIds(
             report([
                 {
