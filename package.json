@@ -1,6 +1,6 @@
 {
     "name": "playwright-qa-portfolio",
-    "version": "0.1.0",
+    "version": "0.1.1",
     "description": "Playwright test automation -- API, UI and E2E suites in TypeScript",
     "scripts": {
         "test": "npx playwright test",
