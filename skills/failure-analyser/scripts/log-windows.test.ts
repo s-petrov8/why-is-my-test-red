@@ -1,7 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { cpSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -84,6 +84,63 @@ void describe('parseLineTimes', () => {
         for (const [text, iso] of cases) {
             assert.equal(whole(parseLineTimes(text).time), at(iso), text);
         }
+    });
+
+    void it('takes a time only from the start of a line', () => {
+        assert.equal(
+            parseLineTimes(
+                'Next Doctrine\\DBAL\\Exception\\UniqueConstraintViolationException: with params [7, "2026-12-14 09:00:00"]'
+            ).time,
+            undefined
+        );
+        assert.equal(
+            whole(
+                parseLineTimes(
+                    'app-1  | [2026-11-26T18:31:36.1+00:00] app.ERROR: x'
+                ).time
+            ),
+            at('2026-11-26T18:31:36.100Z')
+        );
+        const lines = parseLog(
+            [
+                '[26-Nov-2026 18:31:59 UTC] PHP Fatal error:  Uncaught PDOException',
+                'Next UniqueConstraintViolationException: with params [7, "2026-12-14 09:00:00"]',
+                '#0 /var/www/src/Driver.php(33): PDO->__construct()',
+            ].join('\n')
+        );
+        assert.deepEqual(
+            lines.map((l) => [l.time, l.carried]),
+            [
+                [at('2026-11-26T18:31:59Z'), false],
+                [at('2026-11-26T18:31:59Z'), true],
+                [at('2026-11-26T18:31:59Z'), true],
+            ]
+        );
+        assert.equal(toEntries(lines).length, 1);
+    });
+
+    void it('returns a zone name other than UTC, and reads the time as UTC', () => {
+        const istanbul = parseLineTimes(
+            '[26-Nov-2026 21:31:59 Europe/Istanbul] PHP Warning: x'
+        );
+        assert.equal(istanbul.zone, 'Europe/Istanbul');
+        assert.equal(istanbul.time, at('2026-11-26T21:31:59Z'));
+        assert.equal(
+            parseLineTimes('[26-Nov-2026 18:31:59 UTC] PHP Warning: x').zone,
+            undefined
+        );
+        assert.equal(
+            parseLineTimes('2026-11-26 18:31:59.123 CET [1] LOG:  x').zone,
+            'CET'
+        );
+        assert.equal(
+            parseLineTimes('2026-11-26 18:31:59.123 UTC [1] LOG:  x').zone,
+            undefined
+        );
+        assert.equal(
+            parseLineTimes('2026-11-26 18:31:59 INFO started').zone,
+            undefined
+        );
     });
 
     void it('finds no time on a stack frame', () => {
@@ -422,13 +479,13 @@ void describe('line ranges', () => {
 
 void describe('log-windows.ts', () => {
     const run = (...args: string[]) =>
-        spawnSync(process.execPath, [SCRIPT, ...args], { encoding: 'utf8' });
+        spawnSync(process.execPath, [SCRIPT, ...args], {
+            encoding: 'utf8',
+            cwd: FIXTURE,
+        });
 
     void it('lays out the fixture run: stretches, markers and windows', () => {
-        const out = run(
-            path.join(FIXTURE, 'run'),
-            path.join(FIXTURE, 'config.json')
-        );
+        const out = run('run', 'config.json');
         assert.equal(out.status, 0, out.stderr);
         const text = out.stdout;
         const section = (n: number) =>
@@ -439,8 +496,9 @@ void describe('log-windows.ts', () => {
 
         assert.match(
             text,
-            /app-logs\/missing\.log: MISSING from this artifact/
+            /run\/app-logs\/missing\.log: MISSING from this artifact/
         );
+        assert.match(text, /Workers: not recorded\./);
         assert.match(
             section(1),
             /#2 S1 {2}FAIL {4}18:31:58\.983 18:31:59\.849 {2}tests\/api\/leave\.spec\.ts > leave > cancels leave/
@@ -479,12 +537,75 @@ void describe('log-windows.ts', () => {
 
         assert.match(
             section(4),
-            /### #5 S2 failed tests\/api\/leave\.spec\.ts > leave > updates the leave period\n.*\n {2}app-logs\/containers\.log app-1 L9-L10: 0 other access lines; shown in S2: L9-L10/
+            /### #5 S2 failed tests\/api\/leave\.spec\.ts > leave > updates the leave period\n.*\n {2}run\/app-logs\/containers\.log app-1 L9-L10: 0 other access lines; shown in S2: L9-L10/
         );
         assert.match(
             section(4),
-            /### #2 S1 failed .*\n.*\n {2}app-logs\/containers\.log db-1 L1-L2, app-1 L4-L8: 1 other access line; shown in S1: L1-L2, L5-L8/
+            /### #2 S1 failed .*\n.*\n {2}run\/app-logs\/containers\.log db-1 L1-L2, app-1 L4-L8: 1 other access line; shown in S1: L1-L2, L5-L8/
         );
+    });
+
+    void it('lists each section with the line it starts on', () => {
+        const lines = run('run', 'config.json').stdout.split('\n');
+        const contents = lines.filter((l) => /^ {2}L\d+ \d\. /.test(l));
+        assert.equal(contents.length, 4);
+        for (const entry of contents) {
+            const [, no, title] = /^ {2}L(\d+) (.*)$/.exec(entry)!;
+            assert.ok(lines[Number(no) - 1].startsWith(`## ${title}`), entry);
+        }
+    });
+
+    void it('lays out named tests whatever their status, and names unknown ids', () => {
+        const out = run(
+            'run',
+            'config.json',
+            'tests/api/leave.spec.ts > leave > approves leave',
+            'tests/api/leave.spec.ts > leave > rejects leave',
+            'tests/api/leave.spec.ts > leave > no such test'
+        );
+        assert.equal(out.status, 0, out.stderr);
+        const section4 = out.stdout.slice(out.stdout.indexOf('## 4.'));
+        assert.match(section4, /## 4\. Named tests: 2 attempts of 3 ids/);
+        assert.match(
+            section4,
+            /### not in this report: tests\/api\/leave\.spec\.ts > leave > no such test/
+        );
+        assert.match(
+            section4,
+            /### #4 passed tests\/api\/leave\.spec\.ts > leave > approves leave\n {2}ran 18:32:06\.800 to 18:32:07\.576/
+        );
+        assert.match(
+            section4,
+            /### #6 passed .*rejects leave\n.*\n {2}run\/app-logs\/containers\.log app-1 L11-L13: 1 other access line\n {4}L11: .*AH00558/
+        );
+        assert.doesNotMatch(section4, /cancels leave/);
+    });
+
+    void it('warns about a log whose times fall outside the run', () => {
+        const dir = mkdtempSync(path.join(tmpdir(), 'log-windows-'));
+        try {
+            cpSync(path.join(FIXTURE, 'run'), dir, { recursive: true });
+            writeFileSync(
+                path.join(dir, 'app-logs', 'app.log'),
+                '[26-Nov-2026 21:31:59 Europe/Istanbul] PHP Fatal error:  Uncaught PDOException\n'
+            );
+            const out = spawnSync(
+                process.execPath,
+                [SCRIPT, dir, path.join(FIXTURE, 'config.json')],
+                { encoding: 'utf8' }
+            );
+            assert.equal(out.status, 0, out.stderr);
+            assert.match(
+                out.stdout,
+                /app\.log \(1 lines\).*\n {4}WARNING: times carry the zone Europe\/Istanbul, read as UTC.*\n {4}WARNING: none of its 1 timed lines fall inside the run/
+            );
+            assert.doesNotMatch(
+                out.stdout,
+                /containers\.log \(13 lines\).*\n {4}WARNING/
+            );
+        } finally {
+            rmSync(dir, { recursive: true, force: true });
+        }
     });
 
     void it('fails with a message when the run has no results.json', () => {

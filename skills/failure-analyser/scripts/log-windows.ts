@@ -104,27 +104,50 @@ const MONTHS: Record<string, number> = {
 /** `docker compose logs -t`: an optional `service  | ` then an ISO time ending in Z. */
 const DOCKER_PREFIX =
     /^(?:(\S+)\s+\|\s?)?(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d+))?Z\s/;
-/** Apache and nginx access `%t`: `[26/Nov/2026:18:32:10 +0000]`. */
+/** Apache and nginx access `%t`: `[26/Nov/2026:18:32:10 +0000]`, read only on an access line. */
 const ACCESS_TIME =
     /\[(\d{2})\/([A-Za-z]{3})\/(\d{4}):(\d{2}):(\d{2}):(\d{2}) ([+-]\d{4})\]/;
+/** What may come before a line's own timestamp: a compose `service | ` and a `[`. */
+const LEAD = /^(?:\S+\s+\|\s?)?\[?/.source;
 /** Apache error log: `[Thu Nov 26 18:32:56.560938 2026]`. */
-const APACHE_ERROR_TIME =
-    /\[[A-Za-z]{3} ([A-Za-z]{3}) +(\d{1,2}) (\d{2}):(\d{2}):(\d{2})(?:\.(\d+))? (\d{4})\]/;
-/** PHP error log: `[26-Nov-2026 18:31:59 UTC]`. */
-const PHP_TIME =
-    /\[(\d{2})-([A-Za-z]{3})-(\d{4}) (\d{2}):(\d{2}):(\d{2})(?: [A-Za-z_/+-]+)?\]/;
-/** ISO and near-ISO: monolog `2026-11-26T18:31:36.306979+00:00`, MariaDB `2026-11-26 18:31:59`, nginx `2026/11/26 18:31:59`. */
-const ISO_TIME =
-    /(\d{4})[-/](\d{2})[-/](\d{2})[T ](\d{2}):(\d{2}):(\d{2})(?:[.,](\d+))?(?: ?(Z|[+-]\d{2}:?\d{2}))?/;
+const APACHE_ERROR_TIME = new RegExp(
+    LEAD +
+        /[A-Za-z]{3} ([A-Za-z]{3}) +(\d{1,2}) (\d{2}):(\d{2}):(\d{2})(?:\.(\d+))? (\d{4})\]/
+            .source
+);
+/** PHP error log: `[26-Nov-2026 18:31:59 UTC]`, with an optional zone name. */
+const PHP_TIME = new RegExp(
+    LEAD +
+        /(\d{2})-([A-Za-z]{3})-(\d{4}) (\d{2}):(\d{2}):(\d{2})(?: ([A-Za-z_/+-]+))?\]/
+            .source
+);
+/**
+ * ISO and near-ISO: monolog `2026-11-26T18:31:36.306979+00:00`, MariaDB
+ * `2026-11-26 18:31:59`, nginx `2026/11/26 18:31:59`, PostgreSQL
+ * `2026-11-26 18:31:59.123 UTC`.
+ */
+const ISO_TIME = new RegExp(
+    LEAD +
+        /(\d{4})[-/](\d{2})[-/](\d{2})[T ] ?(\d{1,2}):(\d{2}):(\d{2})(?:[.,](\d+))?(?: ?(Z|[+-]\d{2}:?\d{2}))?(?: ([A-Z]{3,5}|[A-Z][a-z]+\/[A-Za-z_/]+)\b)?/
+            .source
+);
 /** A request line and status in Common or Combined Log Format. */
 const ACCESS_REQUEST = /"(?:[A-Z]+ \S+(?: HTTP\/[\d.]+)?|-)" (\d{3}) /;
 
-const ANY_TIME = new RegExp(
-    [ACCESS_TIME, APACHE_ERROR_TIME, PHP_TIME, ISO_TIME]
-        .map((r) => r.source)
-        .join('|'),
-    'g'
-);
+/** Zone names read as UTC without a warning. */
+const UTC_NAMES = new Set(['UTC', 'GMT', 'Z', 'Etc/UTC']);
+
+/**
+ * True for a word after a time that names a zone: an `Area/City` name or a
+ * common abbreviation. Other capitalised words, such as `INFO`, are not zones.
+ */
+function isZoneName(word: string): boolean {
+    return (
+        word.includes('/') ||
+        UTC_NAMES.has(word) ||
+        /^(?:[A-Z]{1,3}[SD]?T|MSK|TRT|IST|BST)$/.test(word)
+    );
+}
 
 function fraction(digits: string | undefined): number {
     return digits ? Number(`0.${digits}`) * 1000 : 0;
@@ -167,15 +190,21 @@ function monthIndex(name: string): number | undefined {
 export interface LineTimes {
     /** The compose service name before `|`, when the line has one. */
     service?: string;
-    /** The time the line was written: the docker prefix, else the first timestamp in the line. */
+    /** The time the line was written: the docker prefix, else a timestamp at the line's start. */
     time?: number;
     /** An access line's `%t`: when the request was received, to the second. */
     receipt?: number;
+    /** A zone name other than UTC that the time carried; the time was read as UTC. */
+    zone?: string;
 }
 
 /**
- * Reads the timestamps in a log line. Times without a zone, and zone names
- * other than an offset, are read as UTC.
+ * Reads the timestamps in a log line. A line's own time is the docker
+ * prefix, else a timestamp at its start (after an optional `service |` and
+ * `[`); a date later in the line, such as a query parameter, is not a time.
+ * An access line also has its `%t`, wherever it stands. Times without a
+ * zone, and zone names, are read as UTC; a zone name other than UTC is
+ * returned so the output can warn.
  * @param line - one log line
  * @returns its write time and, for an access line, its receipt time
  */
@@ -194,62 +223,48 @@ export function parseLineTimes(line: string): LineTimes {
             docker[8]
         );
     }
-    const access = ACCESS_TIME.exec(line);
-    if (access) {
-        const month = monthIndex(access[2]);
-        if (month !== undefined) {
-            result.receipt =
-                utc(
-                    access[3],
-                    month,
-                    access[1],
-                    access[4],
-                    access[5],
-                    access[6]
-                ) - offsetMs(access[7]);
-        }
+    const access = ACCESS_REQUEST.test(line) ? ACCESS_TIME.exec(line) : null;
+    const accessMonth = access ? monthIndex(access[2]) : undefined;
+    if (access && accessMonth !== undefined) {
+        result.receipt =
+            utc(
+                access[3],
+                accessMonth,
+                access[1],
+                access[4],
+                access[5],
+                access[6]
+            ) - offsetMs(access[7]);
     }
     if (result.time !== undefined) return result;
     if (result.receipt !== undefined) {
         result.time = result.receipt;
         return result;
     }
-    let best: { index: number; time: number } | undefined;
-    const consider = (index: number, time: number): void => {
-        if (!best || index < best.index) best = { index, time };
-    };
     const apache = APACHE_ERROR_TIME.exec(line);
-    if (apache) {
-        const month = monthIndex(apache[1]);
-        if (month !== undefined) {
-            consider(
-                apache.index,
-                utc(
-                    apache[7],
-                    month,
-                    apache[2],
-                    apache[3],
-                    apache[4],
-                    apache[5],
-                    apache[6]
-                )
-            );
-        }
+    const apacheMonth = apache ? monthIndex(apache[1]) : undefined;
+    if (apache && apacheMonth !== undefined) {
+        result.time = utc(
+            apache[7],
+            apacheMonth,
+            apache[2],
+            apache[3],
+            apache[4],
+            apache[5],
+            apache[6]
+        );
+        return result;
     }
     const php = PHP_TIME.exec(line);
-    if (php) {
-        const month = monthIndex(php[2]);
-        if (month !== undefined) {
-            consider(
-                php.index,
-                utc(php[3], month, php[1], php[4], php[5], php[6])
-            );
-        }
+    const phpMonth = php ? monthIndex(php[2]) : undefined;
+    if (php && phpMonth !== undefined) {
+        result.time = utc(php[3], phpMonth, php[1], php[4], php[5], php[6]);
+        if (php[7] && !UTC_NAMES.has(php[7])) result.zone = php[7];
+        return result;
     }
     const iso = ISO_TIME.exec(line);
     if (iso) {
-        consider(
-            iso.index,
+        result.time =
             utc(
                 iso[1],
                 Number(iso[2]) - 1,
@@ -258,10 +273,12 @@ export function parseLineTimes(line: string): LineTimes {
                 iso[5],
                 iso[6],
                 iso[7]
-            ) - offsetMs(iso[8])
-        );
+            ) - offsetMs(iso[8]);
+        const zone = iso[9];
+        if (zone && isZoneName(zone) && !UTC_NAMES.has(zone)) {
+            result.zone = zone;
+        }
     }
-    if (best) result.time = best.time;
     return result;
 }
 
@@ -280,6 +297,8 @@ export interface LogLine {
     receipt?: number;
     /** An access line's HTTP status; undefined for every other line. */
     status?: number;
+    /** A zone name other than UTC on the line's own time, read as UTC. */
+    zone?: string;
 }
 
 /**
@@ -315,6 +334,7 @@ export function parseLog(text: string): LogLine[] {
             carried,
             receipt: request ? times.receipt : undefined,
             status: request ? Number(request[1]) : undefined,
+            zone: times.zone,
         };
     });
 }
@@ -365,8 +385,14 @@ export interface Entry {
     key: string;
 }
 
+/** A line's text without the times the parser reads, for spotting repeats. */
 function sameKey(line: LogLine): string {
-    return line.text.replace(DOCKER_PREFIX, '').replace(ANY_TIME, '');
+    const text = line.text.replace(DOCKER_PREFIX, '').replace(ACCESS_TIME, '');
+    for (const pattern of [APACHE_ERROR_TIME, PHP_TIME, ISO_TIME]) {
+        const match = pattern.exec(text);
+        if (match) return text.slice(match[0].length);
+    }
+    return text;
 }
 
 /**
@@ -798,7 +824,8 @@ export function render(
     attempts: Attempt[],
     stretches: Stretch[],
     logs: LoadedLog[],
-    title: string
+    title: string,
+    options: RenderOptions = {}
 ): string {
     const day =
         attempts.length > 0
@@ -819,6 +846,10 @@ export function render(
     const failing = attempts.filter(
         (a) => a.listed && isFailedStatus(a.status)
     );
+    const ids = options.ids ?? [];
+    const named = attempts.filter((a) => ids.includes(a.id));
+    const unknown = ids.filter((id) => !attempts.some((a) => a.id === id));
+    const laidOut = ids.length > 0 ? named : failing;
     const windowOf = (a: Attempt): [number, number] => [
         a.start - PAD_MS,
         a.end + PAD_MS,
@@ -834,10 +865,13 @@ export function render(
 
     out.push(`# Log windows: ${title}`);
     out.push(
-        `Times are UTC on ${day || 'no date'} unless a date is shown; a log time with no zone is read as UTC.`,
+        `Times are UTC on ${day || 'no date'} unless a date is shown. A log time with no zone, or with a zone name, is read as UTC; a WARNING under Logs flags a zone name other than UTC, and a log with no timed line inside the run.`,
         `A test's window is its start to start + duration, padded by ${PAD_MS / 1000} s each side; a stretch's window runs from its first test's start to its last test's end, padded the same.`,
         'A line without a timestamp takes the last one before it (per service in docker compose logs).',
         `Shown: every non-access line, and access lines with status >= 400 or slow (completion minus %t >= ${SLOW_MS / 1000} s). Stack frames and repeats are folded, and (#n ...) after a line number names the failing tests whose window holds it. sed -n '<first>,<last>p' <log> reads any range in full.`,
+        options.workers !== undefined && options.workers > 1
+            ? `Workers: ${options.workers}. Stretches assume tests ran one at a time: with several workers, a pass on another worker ends a stretch, and tests overlap in time.`
+            : `Workers: ${options.workers ?? 'not recorded'}.`,
         'Logs:'
     );
     for (const log of logs) {
@@ -846,6 +880,9 @@ export function render(
                 ? `  ${log.path} (${log.lines.length} lines): ${log.about}`
                 : `  ${log.path}: MISSING from this artifact`
         );
+        for (const warning of logWarnings(log, attempts)) {
+            out.push(`    WARNING: ${warning}`);
+        }
     }
 
     out.push(
@@ -931,10 +968,13 @@ export function render(
 
     out.push(
         '',
-        `## 4. Failing tests: ${failing.length} failing attempt${failing.length === 1 ? '' : 's'}, window per log`,
+        ids.length > 0
+            ? `## 4. Named tests: ${named.length} attempt${named.length === 1 ? '' : 's'} of ${ids.length} id${ids.length === 1 ? '' : 's'}, window per log`
+            : `## 4. Failing tests: ${failing.length} failing attempt${failing.length === 1 ? '' : 's'}, window per log`,
         'Lines already shown under a stretch are named by number; any other line is shown in full.'
     );
-    for (const a of failing) {
+    for (const id of unknown) out.push(`### not in this report: ${id}`);
+    for (const a of laidOut) {
         const [from, to] = windowOf(a);
         out.push(
             `### ${attemptTag(a)} ${a.status} ${a.id}${attemptNotes(a, multiProject)}`
@@ -965,11 +1005,82 @@ export function render(
             }
         }
     }
-    return `${out.join('\n')}\n`;
+    return withContents(out);
 }
 
 /**
- * Reads the configured logs under an artifact dir; a missing file is kept
+ * Puts a list of the `## ` sections, with the line each starts on, after the
+ * title, so a reader can open one section with an offset or `sed -n`.
+ */
+function withContents(out: string[]): string {
+    const sections = out
+        .map((text, i) => ({ text, i }))
+        .filter(({ text }) => text.startsWith('## '));
+    const size = sections.length + 2;
+    const contents = [
+        '## Contents: the line each section of this output starts on',
+        ...sections.map(
+            ({ text, i }) =>
+                `  L${i + 1 + size} ${text.slice(3).replace(/:.*/, '')}`
+        ),
+        '',
+    ];
+    return `${[out[0], ...contents, ...out.slice(1)].join('\n')}\n`;
+}
+
+/** Options for `render`. */
+export interface RenderOptions {
+    /** The report's worker count, when it records one. */
+    workers?: number;
+    /** Test ids to lay out in section 4 in place of the failing tests, whatever their status. */
+    ids?: string[];
+}
+
+/**
+ * Says what in a log's times may put its lines in the wrong windows: a zone
+ * name other than UTC, which is read as UTC, or no timed line inside the run.
+ * @param log - one configured log
+ * @param attempts - the timeline
+ * @returns the warnings, none when the times look right
+ */
+export function logWarnings(log: LoadedLog, attempts: Attempt[]): string[] {
+    if (!log.lines) return [];
+    const warnings: string[] = [];
+    const zones = [
+        ...new Set(log.lines.map((l) => l.zone).filter((z) => z !== undefined)),
+    ];
+    if (zones.length > 0) {
+        warnings.push(
+            `times carry the zone ${zones.join(', ')}, read as UTC, so this log's windows may be off by that zone's offset`
+        );
+    }
+    const timed = log.lines.filter((l) => !l.carried && l.time !== undefined);
+    if (timed.length === 0) {
+        warnings.push(
+            'no timestamp recognised, so no line falls in any window'
+        );
+        return warnings;
+    }
+    if (attempts.length === 0) return warnings;
+    const from = Math.min(...attempts.map((a) => a.start)) - PAD_MS;
+    const to = Math.max(...attempts.map((a) => a.end)) + PAD_MS;
+    if (!timed.some((l) => l.time! >= from && l.time! <= to)) {
+        const times = timed.map((l) => l.time!);
+        const show = (ms: number): string =>
+            clock(ms, {
+                attempts,
+                day: new Date(from + PAD_MS).toISOString().slice(0, 10),
+            });
+        warnings.push(
+            `none of its ${timed.length} timed lines fall inside the run (${show(from + PAD_MS)} to ${show(to - PAD_MS)}); they run from ${show(Math.min(...times))} to ${show(Math.max(...times))}. Its times may be in another zone, or the log may be from another run`
+        );
+    }
+    return warnings;
+}
+
+/**
+ * Reads the configured logs under an artifact dir, each named by its path
+ * from the current folder so `sed -n` can read it; a missing file is kept
  * with no lines so the output can report it.
  */
 export function loadLogs(
@@ -978,9 +1089,9 @@ export function loadLogs(
 ): LoadedLog[] {
     return configLogs.map(({ path: logPath, about }) => {
         const full = path.join(artifactDir, logPath);
-        if (!existsSync(full)) return { path: logPath, about };
+        if (!existsSync(full)) return { path: full, about };
         return {
-            path: logPath,
+            path: full,
             about,
             lines: parseLog(readFileSync(full, 'utf8')),
         };
@@ -997,10 +1108,10 @@ function readConfigLogs(file: string): { path: string; about: string }[] {
 }
 
 function main(argv: string[]): number {
-    const [artifactDir, configPath] = argv;
+    const [artifactDir, configPath, ...ids] = argv;
     if (!artifactDir || !configPath) {
         process.stderr.write(
-            'Usage: node skills/failure-analyser/scripts/log-windows.ts <artifact dir> <config.json>\n'
+            'Usage: node skills/failure-analyser/scripts/log-windows.ts <artifact dir> <config.json> [<test id>...]\n'
         );
         return 2;
     }
@@ -1009,10 +1120,17 @@ function main(argv: string[]): number {
         if (!existsSync(reportPath)) {
             throw new Error(`no ${reportPath}: this run ran no tests`);
         }
-        const attempts = timeline(JSON.parse(readFileSync(reportPath, 'utf8')));
+        const raw: unknown = JSON.parse(readFileSync(reportPath, 'utf8'));
+        const attempts = timeline(raw);
         const stretches = findStretches(attempts);
         const logs = loadLogs(artifactDir, readConfigLogs(configPath));
-        process.stdout.write(render(attempts, stretches, logs, artifactDir));
+        const workers = obj(obj(raw).config).workers;
+        process.stdout.write(
+            render(attempts, stretches, logs, artifactDir, {
+                workers: typeof workers === 'number' ? workers : undefined,
+                ids,
+            })
+        );
         return 0;
     } catch (error) {
         process.stderr.write(

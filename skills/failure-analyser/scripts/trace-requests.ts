@@ -5,9 +5,10 @@
  * and sorts by start time. One line per request: start time, context (the
  * file's number), method, status (`NO RESPONSE` and the network error when
  * none came), duration and URL, then the response body's file under
- * `resources/` when the trace kept it. A POST, PUT, PATCH or DELETE body follows on
- * its own line, shortened to about 200 characters, with password, token and
- * secret values masked; its full text is in the named file.
+ * `resources/` when the trace kept it. A POST, PUT, PATCH or DELETE body
+ * follows on its own line, shortened to about 200 characters; its full text
+ * is in the named file. A resource name that is not a plain file name is
+ * ignored, so the script reads nothing outside the trace's `resources/`.
  *
  * Usage: node skills/failure-analyser/scripts/trace-requests.ts <unzipped trace.zip folder>
  */
@@ -77,9 +78,9 @@ export function parseNetwork(text: string, context: string): TraceRequest[] {
             status: snapshot.response?.status ?? -1,
             failure: snapshot.response?._failureText,
             duration: snapshot.time ?? -1,
-            responseFile: snapshot.response?.content?._sha1,
+            responseFile: resourceName(snapshot.response?.content?._sha1),
             requestText: postData?.text || undefined,
-            requestFile: postData?._sha1,
+            requestFile: resourceName(postData?._sha1),
             monotonic: snapshot._monotonicTime ?? 0,
         });
     }
@@ -87,20 +88,13 @@ export function parseNetwork(text: string, context: string): TraceRequest[] {
 }
 
 /**
- * Masks the values of password, token and secret fields in a form or JSON
- * body.
+ * Accepts a trace's resource name only when it is a plain file name in
+ * `resources/`, such as `<sha1>.json`.
+ * @returns the name, or `undefined` for anything else
  */
-export function maskSecrets(body: string): string {
-    const key = '[^"=&\\s]*(?:password|passwd|token|secret)[^"=&\\s]*';
-    return body
-        .replace(new RegExp(`((?:^|&)${key}=)[^&]*`, 'gi'), '$1***')
-        .replace(
-            new RegExp(
-                `("${key}"\\s*:\\s*)("(?:[^"\\\\]|\\\\.)*"|[^,}\\]\\s]+)`,
-                'gi'
-            ),
-            '$1"***"'
-        );
+export function resourceName(name: unknown): string | undefined {
+    if (typeof name !== 'string') return undefined;
+    return /^[\w.-]+$/.test(name) && !/^\.+$/.test(name) ? name : undefined;
 }
 
 /**
@@ -124,7 +118,7 @@ export function requestBody(
     }
     if (text === undefined)
         return file ? `(not in the trace: ${file})` : '(empty)';
-    const line = maskSecrets(text.replace(/\s+/g, ' ').trim());
+    const line = text.replace(/\s+/g, ' ').trim();
     if (line.length <= BODY_LIMIT) return line;
     const where = file ? `: ${file}` : '';
     return `${line.slice(0, BODY_LIMIT)}… (${line.length} characters${where})`;
@@ -146,6 +140,12 @@ export function requestLine(request: TraceRequest): string {
     return `${request.started}  ${request.context}  ${request.method} ${status}  ${duration}  ${request.url}${body}`;
 }
 
+/** A request's start in milliseconds; one without a start time sorts last. */
+function startTime(request: TraceRequest): number {
+    const time = Date.parse(request.started);
+    return Number.isNaN(time) ? Infinity : time;
+}
+
 /**
  * Lists every request of an unzipped trace in time order.
  * @param folder - the folder trace.zip was unzipped into
@@ -154,7 +154,7 @@ export function requestLine(request: TraceRequest): string {
 export function traceRequests(folder: string): string {
     const files = readdirSync(folder)
         .filter((name) => name.endsWith('.network'))
-        .sort();
+        .sort((a, b) => a.localeCompare(b, 'en', { numeric: true }));
     if (files.length === 0) {
         throw new Error(
             `${folder} has no *.network file; unzip a test's trace.zip into it first.`
@@ -168,12 +168,14 @@ export function traceRequests(folder: string): string {
     );
     const sorted = requests
         .map((request, index) => ({ request, index }))
-        .sort(
-            (a, b) =>
-                Date.parse(a.request.started) - Date.parse(b.request.started) ||
-                a.request.monotonic - b.request.monotonic ||
-                a.index - b.index
-        )
+        .sort((a, b) => {
+            const at = startTime(a.request);
+            const bt = startTime(b.request);
+            if (at !== bt) return at < bt ? -1 : 1;
+            return (
+                a.request.monotonic - b.request.monotonic || a.index - b.index
+            );
+        })
         .map(({ request }) => request);
     const lines = [
         `${sorted.length} requests from ${files.length} network files (${files.join(', ')}), by start time`,

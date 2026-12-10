@@ -3,12 +3,13 @@
  * test code around every stack frame that points into it. Per failing test:
  * its spec file's repo path and line with the title, its id, status,
  * project, start time, duration and `test-results/` folder, the error
- * message without colour codes (first 600 characters), then about 8 lines
- * either side of each frame's line, with the frame's line marked `>`. Lines
- * already printed for an earlier test are named, not printed again.
+ * message without colour codes (first 600 characters) and the first line of
+ * any further error, then about 8 lines either side of each frame's line,
+ * with the frame's line marked `>`. A file whose frame lines were all
+ * printed for an earlier test is named, not printed again.
  *
- * Frames under `node_modules/` or outside the Playwright config's folder are
- * left out. A frame's runner path is made relative to that folder, as test
+ * Frames under `node_modules/`, outside the Playwright config's folder, or
+ * whose path leads out of the test repo folder are left out. A frame's runner path is made relative to that folder, as test
  * ids are, and the test root (test-root.ts) goes in front, which gives its
  * path in the test repo. The file is read from the test repo folder, which
  * should be checked out at the build's test commit. A file missing there is
@@ -53,11 +54,22 @@ export function testCodeFrames(
 ): Frame[] {
     const prefix = `${configDir}/`;
     const toFrame = (file: string, line: number): Frame | undefined => {
-        const posix = file.replaceAll('\\', '/');
+        const posix = path.posix.normalize(file.replaceAll('\\', '/'));
         if (!posix.startsWith(prefix) || posix.includes('/node_modules/')) {
             return undefined;
         }
-        return { repoPath: testRoot + posix.slice(prefix.length), line };
+        const repoPath = path.posix.normalize(
+            testRoot + posix.slice(prefix.length)
+        );
+        // A path that climbs out of the repo folder is not test code.
+        if (
+            repoPath === '..' ||
+            repoPath.startsWith('../') ||
+            path.posix.isAbsolute(repoPath)
+        ) {
+            return undefined;
+        }
+        return { repoPath, line };
     };
     const frames: Frame[] = [];
     const add = (frame: Frame | undefined): void => {
@@ -180,9 +192,14 @@ function block(
 ): string {
     const result = test.results?.at(-1);
     const folder = resultsFolder(result);
+    // `error` is the first of `errors`, whose entries also carry the snippet.
     const message = stripAnsi(
         result?.error?.message ?? result?.errors?.[0]?.message ?? ''
     ).trim();
+    const more = (result?.errors ?? []).slice(1).map((error) => {
+        const text = stripAnsi(error.message ?? '').trim();
+        return `also: ${text.split('\n')[0]}`;
+    });
     const out = [
         `### ${testRoot}${specPath}:${spec.line ?? '?'} ${spec.title}`,
         `id: ${id}`,
@@ -198,6 +215,7 @@ function block(
         message.length > MESSAGE_LIMIT
             ? `${message.slice(0, MESSAGE_LIMIT)}…`
             : message || '(no error message)',
+        ...more,
     ];
     const frames = testCodeFrames(result, configDir, testRoot);
     if (frames.length === 0) {
@@ -209,11 +227,12 @@ function block(
     }
     for (const [repoPath, lines] of byFile) {
         const heading = `--- ${repoPath}:${lines.join(',')}`;
-        if (shown.has(heading)) {
+        const keys = lines.map((line) => `${repoPath}:${line}`);
+        if (keys.every((key) => shown.has(key))) {
             out.push('', `${heading} (shown above)`);
             continue;
         }
-        shown.add(heading);
+        for (const key of keys) shown.add(key);
         out.push('', heading);
         const source = read(repoPath);
         if (source === undefined) {

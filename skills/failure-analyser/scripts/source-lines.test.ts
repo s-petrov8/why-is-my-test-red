@@ -116,6 +116,50 @@ void describe('sourceLines across tests', () => {
         );
         assert.doesNotMatch(again, /^> 23 \|/m);
     });
+
+    void it('prints a file again when a later test adds a frame line', () => {
+        const raw = report() as {
+            suites: {
+                suites: {
+                    specs: {
+                        title: string;
+                        tests: { results: { error: { stack: string } }[] }[];
+                    }[];
+                }[];
+            }[];
+        };
+        const specs = raw.suites[0].suites[0].specs;
+        const extra = structuredClone(specs[0]);
+        extra.title = 'a test with one more frame';
+        const [result] = extra.tests[0].results;
+        result.error.stack += `\n    at ${CONFIG_DIR}/tests/app/functional/applyLeave.spec.ts:4:5`;
+        specs.push(extra);
+        const [, , again] = blocks(sourceLines(raw, repoDir, 'e2e/'));
+        assert.doesNotMatch(again, /shown above/);
+        assert.match(again, /^> {2}4 \| /m);
+    });
+});
+
+void describe('sourceLines with soft assertions', () => {
+    void it('adds the first line of each further error', () => {
+        const raw = report() as {
+            suites: {
+                suites: {
+                    specs: {
+                        tests: { results: Record<string, unknown>[] }[];
+                    }[];
+                }[];
+            }[];
+        };
+        const [result] = raw.suites[0].suites[0].specs[0].tests[0].results;
+        result.errors = [
+            result.error,
+            { message: 'Error: second soft failure\ndetail' },
+        ];
+        const [first] = blocks(sourceLines(raw, repoDir, 'e2e/'));
+        assert.match(first, /^also: Error: second soft failure$/m);
+        assert.doesNotMatch(first, /^detail$/m);
+    });
 });
 
 void describe('testCodeFrames', () => {
@@ -148,6 +192,53 @@ void describe('testCodeFrames', () => {
             ),
             [{ repoPath: 'e2e/fixtures/leave.ts', line: 5 }]
         );
+    });
+});
+
+void describe('testCodeFrames outside the repo', () => {
+    void it('skips a frame whose path leads out of the repo folder', () => {
+        const climb = '../'.repeat(12);
+        const stack = [
+            'Error: boom',
+            `    at f (${CONFIG_DIR}/${climb}etc/hosts:3:1)`,
+            `    at g (${CONFIG_DIR}/tests/../../outside.ts:4:1)`,
+            `    at h (${CONFIG_DIR}/tests/a/../b.spec.ts:5:1)`,
+        ].join('\n');
+        assert.deepEqual(testCodeFrames({ error: { stack } }, CONFIG_DIR, ''), [
+            { repoPath: 'tests/b.spec.ts', line: 5 },
+        ]);
+        assert.deepEqual(
+            testCodeFrames(
+                { error: { stack: `Error\n    at ${CONFIG_DIR}/../x.ts:1:1` } },
+                CONFIG_DIR,
+                'e2e/'
+            ),
+            []
+        );
+    });
+
+    void it('prints no source for such a frame', () => {
+        const raw = report() as {
+            suites: {
+                suites: {
+                    specs: {
+                        tests: {
+                            results: {
+                                error?: { message?: string; stack?: string };
+                            }[];
+                        }[];
+                    }[];
+                }[];
+            }[];
+        };
+        const [result] = raw.suites[0].suites[0].specs[0].tests[0].results;
+        result.error = {
+            message: 'Error: boom',
+            stack: `Error\n    at f (${CONFIG_DIR}/${'../'.repeat(12)}etc/hosts:3:1)`,
+        };
+        const [first] = blocks(sourceLines(raw, repoDir, 'e2e/'));
+        assert.doesNotMatch(first, /hosts/);
+        assert.match(first, /^no stack frame in the test code$/m);
     });
 });
 
