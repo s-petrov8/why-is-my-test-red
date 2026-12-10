@@ -15,6 +15,8 @@ const fixtures = path.join(here, 'fixtures', 'check-answer');
 // Run 1 of the build fails BALANCE and BY_NAME; run 2 fails BALANCE and BY_ID.
 const RUN_1 = path.join(fixtures, 'run-1.json');
 const RUN_2 = path.join(fixtures, 'run-2.json');
+// One run with retries: BALANCE fails both attempts; BY_NAME fails, then passes.
+const RETRIES = path.join(fixtures, 'retries.json');
 const BALANCE =
     'tests/app/api/leaveBalance.spec.ts > api/v2/leave balance and entitlements > should refuse leave without an entitlement and not offer the leave type';
 const BY_NAME =
@@ -166,6 +168,25 @@ void describe('check-answer command line', () => {
         assert.match(noReports.stderr, /Usage/);
     });
 
+    void it('prints the group table on success', () => {
+        const run = check(covered, { reports: [RUN_1, RUN_2] });
+        assert.equal(run.status, 0, run.output);
+        assert.match(
+            run.stdout,
+            /\ngroup +tests +verdict +commit +confidence\n1 +1 +code change +012345678 +0\.9\n2 +2 +infra problem +- +0\.9\n$/
+        );
+    });
+
+    void it('exits 2 when reasoning.md cannot be read', () => {
+        const run = spawnSync(
+            process.execPath,
+            [script, RUN_1, '--reasoning', path.join(fixtures, 'none.md')],
+            { encoding: 'utf8' }
+        );
+        assert.equal(run.status, 2);
+        assert.match(run.stderr, /none\.md/);
+    });
+
     void it('exits 2 when a report cannot be read', () => {
         const run = check(covered, { reports: [path.join(fixtures, 'none')] });
         assert.equal(run.status, 2);
@@ -193,6 +214,63 @@ void describe('check-answer --reports', () => {
                 `- coverage: "${BY_ID}" fails but is in no group.`
             ),
             run.output
+        );
+    });
+
+    void it('needs a test that failed in one run and passed in another', () => {
+        const run = check(
+            answerOf(
+                { ...group, tests: [BALANCE] },
+                { ...group, tests: [BY_ID] }
+            ),
+            { reports: [RUN_1, RUN_2] }
+        );
+        assert.equal(run.status, 1);
+        assert.ok(
+            run.output.includes(
+                `- coverage: "${BY_NAME}" fails but is in no group.`
+            ),
+            run.output
+        );
+    });
+
+    void it('counts a test that failed every retry and not one that passed on a retry', () => {
+        const retried = check(answerOf({ ...group, tests: [BALANCE] }), {
+            reports: [RETRIES],
+        });
+        assert.equal(retried.status, 0, retried.output);
+        const flaky = check(answerOf({ ...group, tests: [BALANCE, BY_NAME] }), {
+            reports: [RETRIES],
+        });
+        assert.equal(flaky.status, 1);
+        assert.ok(
+            flaky.output.includes(
+                `- coverage: group 1 (groups[0]) holds "${BY_NAME}", which is not a failing test of the reports.`
+            ),
+            flaky.output
+        );
+    });
+
+    void it('prints schema errors and rule errors from one run', () => {
+        const run = check(
+            answerOf({ ...group, tests: [BALANCE], verdict: 'regression' }),
+            { reports: [RUN_1], reasoning: goodReasoning }
+        );
+        assert.equal(run.status, 1);
+        assert.match(
+            run.output,
+            /does not match schema\/answer\.schema\.json:\n- groups\[0\]\.verdict is "regression"/
+        );
+        assert.match(run.output, /reasoning\.md break these rules:\n/);
+        assert.ok(
+            run.output.includes(
+                `- coverage: "${BY_NAME}" fails but is in no group.`
+            ),
+            run.output
+        );
+        assert.match(
+            run.output,
+            /- reasoning headings: 2 "## " headings for 1 groups/
         );
     });
 
@@ -231,17 +309,55 @@ void describe('check-answer --reasoning', () => {
         );
     });
 
-    void it('refuses lines before the first heading other than the title', () => {
-        const errors = reasoningErrors(
-            goodReasoning.replace(
-                '\n\n## 1.',
-                '\nAll tests passed in run 1000.\n\n## 1.'
+    void it('allows a title and one intro line before the first heading', () => {
+        const intro = 'All tests passed in run 1000.';
+        assert.deepEqual(
+            reasoningErrors(
+                goodReasoning.replace('\n\n## 1.', `\n\n${intro}\n\n## 1.`),
+                covered
             ),
-            covered
+            []
         );
-        assert.deepEqual(errors, [
-            'reasoning layout: line 2 comes before the first "## " heading, where only a "# " title line may.',
-        ]);
+        assert.deepEqual(
+            reasoningErrors(goodReasoning.replace(/^# .*\n/, intro), covered),
+            []
+        );
+        assert.deepEqual(
+            reasoningErrors(
+                goodReasoning.replace(
+                    '\n\n## 1.',
+                    `\n${intro}\nRanges compared: 3 app commits.\n\n## 1.`
+                ),
+                covered
+            ),
+            [
+                'reasoning layout: line 3 is one line too many before the first "## " heading, where only a "# " title and 1 intro line may come.',
+            ]
+        );
+    });
+
+    void it('accepts an undetermined group whose heading names no commit', () => {
+        const undetermined = answerOf({
+            ...group,
+            verdict: 'undetermined',
+            commit: null,
+            confidence: 0.6,
+            leaning: { verdict: 'code change', commit: OTHER_SHA },
+        });
+        const heading = '## 1. Leave balance off by one: undetermined';
+        assert.deepEqual(
+            reasoningErrors(
+                `${heading}\n- App \`fedcba9\`: touches the balance. Leaning, not ruled in: no trace.\n`,
+                undetermined
+            ),
+            []
+        );
+        assert.deepEqual(
+            reasoningErrors('## 1. Leave balance off by one\n', undetermined),
+            [
+                'reasoning headings: group 1 (groups[0])\'s heading doesn\'t name its verdict, "undetermined".',
+            ]
+        );
     });
 
     void it('refuses a group with more item lines than its budget', () => {
