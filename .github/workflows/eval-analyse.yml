@@ -1,6 +1,10 @@
 # Evaluation listener for the ticket 09 skill: analyses a past suite run of this repo with the
 # plugin at this branch's commit. The push trigger only registers the workflow so it can be
 # dispatched; its job runs on dispatch alone.
+#
+# Dispatch input `model`: sonnet by default. A qwen model goes to ANALYSER_BASE_URL with the
+# secret ANTHROPIC_API_KEY; any other model goes to Anthropic's own endpoint with the secret
+# CLAUDE_API_KEY.
 name: Evaluate the analyser
 
 on:
@@ -12,6 +16,10 @@ on:
             run_id:
                 description: Id of the suite run to analyse
                 required: true
+            model:
+                description: Model passed to --model
+                required: false
+                default: sonnet
 
 permissions: {}
 
@@ -24,7 +32,7 @@ jobs:
         uses: ./.github/workflows/analyse.yml
         with:
             run_id: ${{ inputs.run_id }}
-            model: ${{ vars.ANALYSER_MODEL }}
-            base_url: ${{ vars.ANALYSER_BASE_URL }}
+            model: ${{ inputs.model }}
+            base_url: ${{ startsWith(inputs.model, 'qwen') && vars.ANALYSER_BASE_URL || '' }}
         secrets:
-            api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+            api_key: ${{ startsWith(inputs.model, 'qwen') && secrets.ANTHROPIC_API_KEY || secrets.CLAUDE_API_KEY }}
