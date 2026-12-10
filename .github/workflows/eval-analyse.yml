@@ -1,0 +1,30 @@
+# Evaluation listener for the ticket 09 skill: analyses a past suite run of this repo with the
+# plugin at this branch's commit. The push trigger only registers the workflow so it can be
+# dispatched; its job runs on dispatch alone.
+name: Evaluate the analyser
+
+on:
+    push:
+        branches: [eval/ticket-09]
+        paths: [.github/workflows/eval-analyse.yml]
+    workflow_dispatch:
+        inputs:
+            run_id:
+                description: Id of the suite run to analyse
+                required: true
+
+permissions: {}
+
+jobs:
+    analyse:
+        if: github.event_name == 'workflow_dispatch'
+        permissions:
+            actions: read
+            contents: read
+        uses: ./.github/workflows/analyse.yml
+        with:
+            run_id: ${{ inputs.run_id }}
+            model: ${{ vars.ANALYSER_MODEL }}
+            base_url: ${{ vars.ANALYSER_BASE_URL }}
+        secrets:
+            api_key: ${{ secrets.ANTHROPIC_API_KEY }}
