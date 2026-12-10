@@ -30,7 +30,7 @@ schema/
 - `skills/failure-analyser/scripts/history-outcomes.ts`: prints each failing test's outcome in an earlier run's report.
 - `skills/failure-analyser/scripts/test-root.ts`: prints the Playwright config's folder in the test repo, the prefix that turns a test id's spec path into a repo path.
 - `skills/failure-analyser/scripts/config.ts`: prints a project's analyser config, `.github/why-is-my-test-red.yml`, as JSON.
-- `skills/failure-analyser/scripts/check-answer.ts`: checks an `answer.json` against the answer schema, `schema/answer.schema.json`, with the small validator in `json-schema.ts` beside it.
+- `skills/failure-analyser/scripts/check-answer.ts`: checks an `answer.json` against the answer schema, `schema/answer.schema.json`, with the small validator in `json-schema.ts` beside it; given the failing build's reports and `reasoning.md`, also that every failing test is in exactly one group and that `reasoning.md` has one heading per group within its line budget.
 - `*.test.ts`: unit tests for all of them, run with `npm test`.
 
 The skill runs its scripts from the plugin, as `${CLAUDE_SKILL_DIR}/scripts/<name>.ts`. Claude Code fills in that path when a session loads the skill with the Skill tool. The agent's own text names the plugin root as `${CLAUDE_PLUGIN_ROOT}`, which Claude Code fills in, and tells the agent to use it wherever the skill's text still holds the placeholder, as it does when the agent reads `SKILL.md` with the Read tool or gets the skill preloaded. Neither variable is set in the shell. From the repo it analyses, the analyser takes only the config.
@@ -188,6 +188,16 @@ node skills/failure-analyser/scripts/check-answer.ts answer.json
 
 prints that the answer matches, or exits 1 with one line per broken rule, each naming where in the answer it broke. `json-schema.ts` supports only the keywords the schema uses. It walks the whole schema once, when `check-answer.ts` loads, and refuses any other keyword anywhere in it, so no rule is skipped for an answer that happens not to reach it.
 
+The skill runs it with two more options, which the workflow leaves out:
+
+```bash
+node skills/failure-analyser/scripts/check-answer.ts answer.json \
+    --reports evidence/failing/<artifact prefix>*/json-report/results.json \
+    --reasoning reasoning.md
+```
+
+`--reports` takes every run's report of the failing build and checks that each failing test, as `failing-tests.ts` lists it, is in exactly one group, and that no group holds any other id. `--reasoning` checks the layout of `reasoning.md`, below. Each broken rule is one line naming the rule and the group, numbered from 1 as in `reasoning.md`, with its index in `groups`. On success it prints one line per group: its number, test count, verdict (with the leaning for an undetermined group), short commit and confidence. Exit 2 means a report or `reasoning.md` could not be read.
+
 The shape:
 
 ```json
@@ -237,7 +247,7 @@ The confidence rule is the one rule the schema leaves out: the scorer counts a g
 
 ## Analyser reasoning
 
-Beside `answer.json`, the analyser writes `reasoning.md`, in plain words and 40 lines at most. It has one heading per group, in the order of `groups`, with the group's verdict and commit. Under each heading come the commits, app or test repo, that touch code the failing tests run through, one summary line with the counts of the other commits in each compared range, then the infra events found or none, then the test data. Each item says in one or two lines what pointed to that cause and whether it was ruled in, ruled out or, below the 0.7 threshold, the group's leaning, with the missing link. It is for a person checking the verdicts; the scorer doesn't read it.
+Beside `answer.json`, the analyser writes `reasoning.md`, in plain words. It has an optional `# ` title line and one `## ` heading per group, numbered from 1 in the order of `groups`, with the group's verdict and the short sha of its commit, and nothing else outside the groups. Each group gets its heading and at most 4 item lines; blank lines don't count. A build with no groups gets at most 4 lines naming the failed step. Under each heading come the commits, app or test repo, that touch code the failing tests run through, one summary line with the counts of the other commits in each compared range, then the infra events found or none, then the test data. Each item says in one or two lines what pointed to that cause and whether it was ruled in, ruled out or, below the 0.7 threshold, the group's leaning, with the missing link. `check-answer.ts --reasoning` checks the headings and the budget. It is for a person checking the verdicts; the scorer doesn't read it.
 
 ## Evaluation
 

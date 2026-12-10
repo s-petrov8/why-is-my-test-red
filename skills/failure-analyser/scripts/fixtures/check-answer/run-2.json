@@ -1,0 +1,112 @@
+{
+    "config": {
+        "rootDir": "/home/runner/work/orangehrm/orangehrm/e2e/tests",
+        "configFile": "/home/runner/work/orangehrm/orangehrm/e2e/playwright.config.ts"
+    },
+    "suites": [
+        {
+            "title": "app/api/leaveBalance.spec.ts",
+            "specs": [],
+            "suites": [
+                {
+                    "title": "api/v2/leave balance and entitlements",
+                    "specs": [
+                        {
+                            "title": "should create leave types and delete them, answering with their exact shapes",
+                            "file": "app/api/leaveBalance.spec.ts",
+                            "tests": [
+                                {
+                                    "status": "expected",
+                                    "results": [
+                                        {
+                                            "status": "passed"
+                                        }
+                                    ]
+                                }
+                            ]
+                        },
+                        {
+                            "title": "should refuse leave without an entitlement and not offer the leave type",
+                            "file": "app/api/leaveBalance.spec.ts",
+                            "tests": [
+                                {
+                                    "status": "unexpected",
+                                    "results": [
+                                        {
+                                            "status": "failed"
+                                        }
+                                    ]
+                                }
+                            ]
+                        }
+                    ]
+                }
+            ]
+        },
+        {
+            "title": "app/api/login.spec.ts",
+            "specs": [],
+            "suites": [
+                {
+                    "title": "api/login",
+                    "specs": [
+                        {
+                            "title": "should serve the login page with a CSRF token",
+                            "file": "app/api/login.spec.ts",
+                            "tests": [
+                                {
+                                    "status": "expected",
+                                    "results": [
+                                        {
+                                            "status": "passed"
+                                        }
+                                    ]
+                                }
+                            ]
+                        }
+                    ]
+                }
+            ]
+        },
+        {
+            "title": "app/functional/employeeList.spec.ts",
+            "specs": [],
+            "suites": [
+                {
+                    "title": "functional PIM employee list search",
+                    "specs": [
+                        {
+                            "title": "should find the employee by name",
+                            "file": "app/functional/employeeList.spec.ts",
+                            "tests": [
+                                {
+                                    "status": "expected",
+                                    "results": [
+                                        {
+                                            "status": "passed"
+                                        }
+                                    ]
+                                }
+                            ]
+                        },
+                        {
+                            "title": "should find the employee by employee id",
+                            "file": "app/functional/employeeList.spec.ts",
+                            "tests": [
+                                {
+                                    "status": "unexpected",
+                                    "results": [
+                                        {
+                                            "status": "failed"
+                                        }
+                                    ]
+                                }
+                            ]
+                        }
+                    ]
+                }
+            ]
+        }
+    ],
+    "errors": []
+}

@@ -1,12 +1,18 @@
 /**
  * Checks an analyser answer against the answer.json contract,
- * schema/answer.schema.json.
+ * schema/answer.schema.json. With the failing build's reports it also checks
+ * that every failing test is in exactly one group, and with reasoning.md that
+ * the file has one heading per group and fits its line budget. On success it
+ * prints one line per group: number, test count, verdict, short commit and
+ * confidence.
  *
  * Usage: node skills/failure-analyser/scripts/check-answer.ts <answer.json>
+ *            [--reports <json-report/results.json> ...] [--reasoning <reasoning.md>]
  */
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { compileSchema } from './json-schema.ts';
+import { failingTestIds, parseReport } from './failing-tests.ts';
 
 /** The answer.json contract, from the plugin root, which is the repo root. */
 export const ANSWER_SCHEMA_FILE = 'schema/answer.schema.json';
@@ -19,6 +25,12 @@ export const ANSWER_SCHEMA_URL = new URL(
 
 /** The contract version this checker validates, the schema's `schema_version`. */
 export const ANSWER_SCHEMA_VERSION = 1;
+
+/** The most item lines reasoning.md may give one group under its heading. */
+export const ITEM_LINES_PER_GROUP = 4;
+
+const USAGE =
+    'Usage: node skills/failure-analyser/scripts/check-answer.ts <answer.json> [--reports <json-report/results.json> ...] [--reasoning <reasoning.md>]\n';
 
 // Compiled at load, so a schema with a keyword the validator doesn't check
 // fails every run, whatever the answer.
@@ -62,24 +74,352 @@ export function assertAnswer(value: unknown, source: string): void {
     }
 }
 
-function main(argv: string[]): number {
-    const [file] = argv;
-    if (!file) {
-        process.stderr.write(
-            'Usage: node skills/failure-analyser/scripts/check-answer.ts <answer.json>\n'
+/** The fields of a group the checks below read, as far as the answer has them. */
+interface GroupView {
+    tests: string[];
+    verdict?: string;
+    commit?: string;
+    confidence?: number;
+    leaning?: { verdict?: string; commit?: string };
+}
+
+/**
+ * Reads the groups of a parsed answer loosely, so the checks below can run
+ * on an answer that also breaks the schema.
+ */
+function groupViews(answer: unknown): GroupView[] {
+    if (!isRecord(answer) || !Array.isArray(answer.groups)) return [];
+    return answer.groups.map((group: unknown): GroupView => {
+        if (!isRecord(group)) return { tests: [] };
+        const leaning = isRecord(group.leaning)
+            ? {
+                  verdict: text(group.leaning.verdict),
+                  commit: text(group.leaning.commit),
+              }
+            : undefined;
+        return {
+            tests: Array.isArray(group.tests)
+                ? group.tests.filter((id) => typeof id === 'string')
+                : [],
+            verdict: text(group.verdict),
+            commit: text(group.commit),
+            confidence:
+                typeof group.confidence === 'number'
+                    ? group.confidence
+                    : undefined,
+            leaning,
+        };
+    });
+}
+
+function text(value: unknown): string | undefined {
+    return typeof value === 'string' ? value : undefined;
+}
+
+/** Names group `index` (from 0) as reasoning.md numbers it and as answer.json indexes it. */
+function groupName(index: number): string {
+    return `group ${index + 1} (groups[${index}])`;
+}
+
+/**
+ * Lists the failing tests that are in no group or in more than one, and the
+ * group members that are not failing tests.
+ * @param answer - the parsed answer.json
+ * @param failing - the failing test ids of every run of the failing build
+ * @returns one message per missing, duplicated or unknown id
+ */
+export function coverageErrors(answer: unknown, failing: string[]): string[] {
+    const groups = groupViews(answer);
+    const failingSet = new Set(failing);
+    const errors: string[] = [];
+    for (const id of failingSet) {
+        const holders = groups.flatMap((group, i) =>
+            group.tests.includes(id) ? [i] : []
         );
+        if (holders.length === 0) {
+            errors.push(`coverage: "${id}" fails but is in no group.`);
+        } else if (holders.length > 1) {
+            errors.push(
+                `coverage: "${id}" is in ${holders.map(groupName).join(' and ')}; keep it in one.`
+            );
+        }
+    }
+    groups.forEach((group, i) => {
+        for (const id of group.tests) {
+            if (!failingSet.has(id)) {
+                errors.push(
+                    `coverage: ${groupName(i)} holds "${id}", which is not a failing test of the reports.`
+                );
+            }
+        }
+    });
+    return errors;
+}
+
+const HEADING = /^## /;
+const TITLE = /^# /;
+const SHORT_SHA = /\b[0-9a-f]{7,40}\b/g;
+
+interface Section {
+    heading: string;
+    items: number;
+}
+
+/**
+ * Lists how reasoning.md breaks its layout: an optional `# ` title, then one
+ * `## ` heading per group, numbered from 1 in the order of `groups`, naming the
+ * group's verdict and the short sha of its commit when it has one, each
+ * followed by at most ITEM_LINES_PER_GROUP item lines. Blank lines don't
+ * count. With no groups, the file holds at most ITEM_LINES_PER_GROUP lines
+ * besides the title.
+ * @param reasoning - the text of reasoning.md
+ * @param answer - the parsed answer.json
+ * @returns one message per broken rule
+ */
+export function reasoningErrors(reasoning: string, answer: unknown): string[] {
+    const groups = groupViews(answer);
+    const lines = reasoning
+        .split(/\r?\n/)
+        .map((line, i) => ({ line, number: i + 1 }))
+        .filter(({ line }) => line.trim() !== '');
+    if (lines.length > 0 && TITLE.test(lines[0].line)) lines.shift();
+
+    const errors: string[] = [];
+    if (groups.length === 0) {
+        if (lines.some(({ line }) => HEADING.test(line))) {
+            errors.push(
+                'reasoning headings: the answer has no groups, so the file has no "## " heading.'
+            );
+        }
+        if (lines.length > ITEM_LINES_PER_GROUP) {
+            errors.push(
+                `reasoning budget: with no groups, the file holds at most ${ITEM_LINES_PER_GROUP} lines besides the title; it has ${lines.length}.`
+            );
+        }
+        return errors;
+    }
+
+    const sections: Section[] = [];
+    for (const { line, number } of lines) {
+        if (HEADING.test(line)) {
+            sections.push({ heading: line, items: 0 });
+        } else if (sections.length > 0) {
+            sections[sections.length - 1].items += 1;
+        } else {
+            errors.push(
+                `reasoning layout: line ${number} comes before the first "## " heading, where only a "# " title line may.`
+            );
+        }
+    }
+
+    if (sections.length !== groups.length) {
+        const found = sections.map((s) => headingNumber(s.heading) ?? '?');
+        errors.push(
+            `reasoning headings: ${sections.length} "## " headings for ${groups.length} groups (numbers found: ${found.join(', ') || 'none'}); give each group one, numbered 1 to ${groups.length}.`
+        );
+    } else {
+        sections.forEach((section, i) => {
+            errors.push(...headingErrors(section.heading, groups[i], i));
+        });
+    }
+
+    sections.forEach((section, i) => {
+        if (section.items > ITEM_LINES_PER_GROUP) {
+            const name =
+                sections.length === groups.length
+                    ? groupName(i)
+                    : `heading ${i + 1}`;
+            errors.push(
+                `reasoning budget: ${name} has ${section.items} item lines; the budget is ${ITEM_LINES_PER_GROUP} under its heading.`
+            );
+        }
+    });
+    return errors;
+}
+
+function headingNumber(heading: string): number | undefined {
+    const match = /^## (\d+)\./.exec(heading);
+    return match ? Number(match[1]) : undefined;
+}
+
+function headingErrors(
+    heading: string,
+    group: GroupView,
+    index: number
+): string[] {
+    const errors: string[] = [];
+    const name = groupName(index);
+    const number = headingNumber(heading);
+    if (number !== index + 1) {
+        errors.push(
+            `reasoning headings: ${name}'s heading "${heading}" starts with ${number === undefined ? 'no "## <number>."' : `number ${number}`}; it is "## ${index + 1}." in the order of groups.`
+        );
+    }
+    const lower = heading.toLowerCase();
+    if (group.verdict && !lower.includes(group.verdict)) {
+        errors.push(
+            `reasoning headings: ${name}'s heading doesn't name its verdict, "${group.verdict}".`
+        );
+    }
+    if (group.commit) {
+        const commit = group.commit;
+        const named = (lower.match(SHORT_SHA) ?? []).some((sha) =>
+            commit.startsWith(sha)
+        );
+        if (!named) {
+            errors.push(
+                `reasoning headings: ${name}'s heading doesn't name its commit, "${commit.slice(0, 9)}".`
+            );
+        }
+    }
+    return errors;
+}
+
+/**
+ * Lays out one line per group: its number, test count, verdict, short commit
+ * and confidence. An undetermined group shows its leaning and the leaning's
+ * commit.
+ * @param answer - a parsed answer.json that matches the schema
+ * @returns the table, one line per group after a header line
+ */
+export function groupTable(answer: unknown): string {
+    const rows = [['group', 'tests', 'verdict', 'commit', 'confidence']];
+    groupViews(answer).forEach((group, i) => {
+        const leaning = group.leaning;
+        const verdict =
+            leaning?.verdict && group.verdict === 'undetermined'
+                ? `undetermined, leaning ${leaning.verdict}`
+                : (group.verdict ?? '');
+        const commit = group.commit ?? leaning?.commit;
+        rows.push([
+            String(i + 1),
+            String(group.tests.length),
+            verdict,
+            commit ? commit.slice(0, 9) : '-',
+            String(group.confidence ?? ''),
+        ]);
+    });
+    const widths = rows[0].map((_, c) =>
+        Math.max(...rows.map((row) => row[c].length))
+    );
+    return rows
+        .map((row) =>
+            row
+                .map((cell, c) =>
+                    c === row.length - 1 ? cell : cell.padEnd(widths[c])
+                )
+                .join('  ')
+        )
+        .join('\n');
+}
+
+interface Args {
+    answer: string;
+    reports: string[];
+    reasoning?: string;
+}
+
+function parseArgs(argv: string[]): Args | undefined {
+    const args: Args = { answer: '', reports: [] };
+    for (let i = 0; i < argv.length; i++) {
+        const arg = argv[i];
+        if (arg === '--reports') {
+            const start = i + 1;
+            while (i + 1 < argv.length && !argv[i + 1].startsWith('--')) i++;
+            if (i + 1 === start) return undefined;
+            args.reports.push(...argv.slice(start, i + 1));
+        } else if (arg === '--reasoning') {
+            const file = argv[i + 1];
+            if (!file || file.startsWith('--') || args.reasoning) {
+                return undefined;
+            }
+            args.reasoning = file;
+            i++;
+        } else if (!arg.startsWith('--') && !args.answer) {
+            args.answer = arg;
+        } else {
+            return undefined;
+        }
+    }
+    return args.answer ? args : undefined;
+}
+
+function message(error: unknown): string {
+    return error instanceof Error ? error.message : String(error);
+}
+
+function main(argv: string[]): number {
+    const args = parseArgs(argv);
+    if (!args) {
+        process.stderr.write(USAGE);
         return 2;
     }
+
+    const failing = new Set<string>();
+    for (const file of args.reports) {
+        try {
+            const report = parseReport(JSON.parse(readFileSync(file, 'utf8')));
+            for (const id of failingTestIds(report)) failing.add(id);
+            if ((report.errors?.length ?? 0) > 0) {
+                process.stderr.write(
+                    `warning: ${file} has ${report.errors?.length} error(s) outside any test, such as a spec that failed to load\n`
+                );
+            }
+        } catch (error) {
+            process.stderr.write(`${file}: ${message(error)}\n`);
+            return 2;
+        }
+    }
+    let reasoning: string | undefined;
+    if (args.reasoning) {
+        try {
+            reasoning = readFileSync(args.reasoning, 'utf8');
+        } catch (error) {
+            process.stderr.write(`${message(error)}\n`);
+            return 2;
+        }
+    }
+
+    let answer: unknown;
     try {
-        assertAnswer(JSON.parse(readFileSync(file, 'utf8')), file);
-        process.stdout.write(`${file} matches ${ANSWER_SCHEMA_FILE}.\n`);
-        return 0;
+        answer = JSON.parse(readFileSync(args.answer, 'utf8'));
     } catch (error) {
-        process.stderr.write(
-            `${error instanceof Error ? error.message : String(error)}\n`
-        );
+        process.stderr.write(`${args.answer}: ${message(error)}\n`);
         return 1;
     }
+
+    const schemaErrors = answerErrors(answer);
+    const ruleErrors = [
+        ...(args.reports.length > 0
+            ? coverageErrors(answer, [...failing])
+            : []),
+        ...(reasoning === undefined ? [] : reasoningErrors(reasoning, answer)),
+    ];
+    if (schemaErrors.length > 0) {
+        process.stderr.write(
+            `${args.answer} does not match ${ANSWER_SCHEMA_FILE}:\n- ${schemaErrors.join('\n- ')}\n`
+        );
+    }
+    if (ruleErrors.length > 0) {
+        process.stderr.write(
+            `${[args.answer, args.reasoning].filter(Boolean).join(' and ')} break these rules:\n- ${ruleErrors.join('\n- ')}\n`
+        );
+    }
+    if (schemaErrors.length > 0 || ruleErrors.length > 0) return 1;
+
+    const lines = [`${args.answer} matches ${ANSWER_SCHEMA_FILE}.`];
+    if (args.reports.length > 0) {
+        lines.push(
+            `Each of the ${failing.size} failing tests of ${args.reports.length} report(s) is in exactly one group.`
+        );
+    }
+    if (args.reasoning) {
+        lines.push(
+            `${args.reasoning} has one heading per group, each with at most ${ITEM_LINES_PER_GROUP} item lines.`
+        );
+    }
+    process.stdout.write(`${lines.join('\n')}\n${groupTable(answer)}\n`);
+    return 0;
 }
 
 if (
