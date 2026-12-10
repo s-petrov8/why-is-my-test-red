@@ -113,41 +113,47 @@ Every test that failed in any run of the failing build must end up in exactly on
 
 ### 4. Read each failure
 
-For each failing test, print what the report says about it and the test code around where it failed, with this skill's script. Check out the failing `test_sha` first, so the lines are the ones the build ran:
+For each failing test, print what the report says about it and the test code around where it failed, with this skill's script. Check out the failing `test_sha` first, so the lines are the ones the build ran. Run the script once for each run of the failing build that has a `results.json`, save the output, and read each file with the Read tool:
 
 ```bash
 timeout 180 git -C repos/tests checkout --quiet <failing test_sha>
 TEST_ROOT=$(cat test-root.txt)
-for report in evidence/failing/"$(jq -r .artifact_prefix config.json)"*/json-report/results.json; do
-    echo "== $report"
-    node "${CLAUDE_SKILL_DIR}/scripts/source-lines.ts" "$report" repos/tests "$TEST_ROOT"
+for run in evidence/failing/"$(jq -r .artifact_prefix config.json)"*/; do
+    [ -f "${run}json-report/results.json" ] || continue
+    node "${CLAUDE_SKILL_DIR}/scripts/source-lines.ts" "${run}json-report/results.json" repos/tests "$TEST_ROOT" > "source-lines-$(basename "$run").txt"
+    echo "exit $? ${run}"
 done
 ```
 
-For each failing test, the output has:
+If a file is too large for one Read, list its tests with `grep -n '^### ' source-lines-*.txt` and read it in parts with offset and limit. For each failing test, the output has:
 
 - a `###` line with the spec's repo path, line and title, then the test's id;
 - its status, project, `startTime`, duration and folder under `test-results/`;
-- its error message (the first 600 characters);
+- its error message (the first 600 characters), and an `also:` line for each further error, such as a soft assertion;
 - about 8 lines either side of each stack frame in the test code, such as the spec, a page object, a fixture or a helper. Each frame's line is marked `>`.
 
-Paths are repo paths, with `TEST_ROOT` in front. A frame already shown for an earlier test is named `(shown above)`, not repeated. A file reported `not found` means the test root or the checkout is wrong; fix that before reading on.
+Paths are repo paths, with `TEST_ROOT` in front.
 
-Read more source only where an excerpt doesn't show enough, such as the body of a page-object method or a helper the spec calls. Use `sed -n '<from>,<to>p' repos/tests/<repo path>`. When the message doesn't show the cause, read the rest of that test's result in `results.json`: `.error.snippet`, `[.steps[]?.title]`, `stdout` and `stderr`. Then read its files under `test-results/<folder>/` in the same run's artifact:
+- A file whose frame lines were all shown for an earlier test is named `(shown above)`, not repeated.
+- A file reported `not found` means the test root or the checkout is wrong; fix that before reading on.
+- `no stack frame in the test code` means the stack points only outside the Playwright config's folder, such as into `node_modules` or a shared folder elsewhere in the repo. Read that test's `.error.stack` in `results.json` and its `error-context.md` instead.
+
+Read more source only where an excerpt doesn't show enough, such as the body of a page-object method or a helper the spec calls. Use `sed -n '<from>,<to>p' repos/tests/<repo path>`. When the message doesn't show the cause, read the rest of that test's result in `results.json`: `.error.snippet`, `[.steps[]?.title]`, `stdout` and `stderr`. Then read its files under `test-results/<folder>/` in the same run's artifact, `evidence/failing/<artifact_prefix>N/`:
 
 - `error-context.md`: the error and the test source; for UI tests also the page as an accessibility snapshot at the moment of failure.
-- `trace.zip`: unzip it into its own folder and list its requests with this skill's script:
+- `trace.zip`: unzip it into a folder of its own for that run, and list its requests with this skill's script. Two runs of the build give a test the same `<folder>` name, so keep the run in the path:
 
     ```bash
-    unzip -q -o "evidence/failing/<artifact_prefix>N/test-results/<folder>/trace.zip" -d "traces/<folder>"
-    node "${CLAUDE_SKILL_DIR}/scripts/trace-requests.ts" "traces/<folder>"
+    mkdir -p traces/<artifact_prefix>N
+    unzip -q -o "evidence/failing/<artifact_prefix>N/test-results/<folder>/trace.zip" -d "traces/<artifact_prefix>N/<folder>"
+    node "${CLAUDE_SKILL_DIR}/scripts/trace-requests.ts" "traces/<artifact_prefix>N/<folder>"
     ```
 
-    It merges the trace's `*.network` files, one per browser or API context, into one list ordered by start time. Each line has the time, the context number, method, status, duration, URL and the response body's file. Read that file with `cat traces/<folder>/<file>`; its name already has its extension. POST, PUT, PATCH and DELETE bodies follow, shortened, with passwords and tokens masked. `NO RESPONSE` means the request got no answer, for example while the server was down. The `*.trace` files hold the actions and console messages.
+    It merges the trace's `*.network` files, one per browser or API context, into one list ordered by start time. Each line has the time, the context number, method, status, duration, URL and the response body's file. Read that file with `cat traces/<artifact_prefix>N/<folder>/<file>`; its name already has its extension. POST, PUT, PATCH and DELETE bodies follow, shortened. `NO RESPONSE` means the request got no answer, for example while the server was down. The `*.trace` files hold the actions and console messages.
 
 - Screenshots and videos for UI tests.
 
-Then read the application logs around each failure with this skill's log-window script, once for each run of the failing build that has a `results.json`. Save the output and read each file whole with the Read tool:
+Then read the application logs around each failure with this skill's log-window script, once for each run of the failing build that has a `results.json`. Save the output, then read it by section: each file starts with a contents list giving the line every `## ` section starts on, so open one section at a time with the Read tool's offset and limit.
 
 ```bash
 for run in evidence/failing/"$(jq -r .artifact_prefix config.json)"*/; do
@@ -157,7 +163,7 @@ for run in evidence/failing/"$(jq -r .artifact_prefix config.json)"*/; do
 done
 ```
 
-It reads each file in the config's `logs`, whose `about` says what it holds. Section 1 lists every test by start time with its status, and numbers the stretches: runs of failing tests with no pass between them. Section 2 lists every restart, shutdown, database stop and start, OOM kill and container exit in each log, and the test it fell during or between. Section 3 shows the log lines inside each stretch, and section 4 gives each failing test's window, from its `startTime` to `startTime + duration` padded by a second, with that window's line numbers in each log. A window shows every non-access line, and every access line with status 400 or above or a slow one, and counts the other access lines; `(#n)` after a line number names the failing tests whose window holds the line. An outage often starts with a plain notice, such as a database's normal shutdown or a web server's graceful restart, so read sections 2 and 3 before you explain a failure, and don't search the logs for error words instead. The script folds stack frames and repeated lines; to read a window whole, run `sed -n '<first>,<last>p' <log path>` on the line range it gives. A log the config names but the run lacks is reported as missing.
+It reads each file in the config's `logs`, whose `about` says what it holds. Section 1 lists every test by start time with its status, and numbers the stretches: runs of failing tests with no pass between them. Section 2 lists every restart, shutdown, database stop and start, OOM kill and container exit in each log, and the test it fell during or between. Section 3 shows the log lines inside each stretch, and section 4 gives each failing test's window, from its `startTime` to `startTime + duration` padded by a second, with that window's line numbers in each log. A window shows every non-access line, and every access line with status 400 or above or a slow one, and counts the other access lines; `(#n)` after a line number names the failing tests whose window holds the line. An outage often starts with a plain notice, such as a database's normal shutdown or a web server's graceful restart, so read sections 2 and 3 before you explain a failure, and don't search the logs for error words instead. The script folds stack frames and repeated lines; to read a window whole, run `sed -n '<first>,<last>p' <log path>` with the path and line range it prints. A log the config names but the run lacks is reported as missing. A `WARNING` under a log in the header means its times may not line up with the tests' times: they carry a zone other than UTC, or none of them falls inside the run. Its windows may then be empty or shifted, so read that log around the failure times yourself.
 
 ### 5. Find earlier CI runs where those tests were successful
 
@@ -236,7 +242,7 @@ The app commits are those from step 5, with the tag's commit for a released imag
 
 Read every commit's diff in full, not only its message: messages can be misleading and a small change can hide among ordinary ones. Note what each commit changes in behaviour, such as a comparison, a condition, a default, a validation, a status code, a label or a response field.
 
-Compare the application logs too: the same test's window in its last passing run against the failing build. For the passing run, run the log-window script on that run's artifact, take the test's start and end from its section 1, and read that range of its logs with `sed -n`. An error or status that appears only in the failing build is strong evidence. Errors present in both are background noise.
+Compare the application logs too: the same test's window in its last passing run against the failing build. For the passing run, run the log-window script on that run's artifact with the tests' ids after the config, `node "${CLAUDE_SKILL_DIR}/scripts/log-windows.ts" evidence/history/<run id> config.json "<test id>" ... > log-windows-<run id>.txt`, and read its section 4, which lays out those tests' windows whatever their status. An error or status that appears only in the failing build is strong evidence. Errors present in both are background noise.
 
 ### 7. Group the failures and connect each group to evidence
 

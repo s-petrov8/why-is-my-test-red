@@ -1,14 +1,15 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-    maskSecrets,
     parseNetwork,
+    requestBody,
     requestLine,
+    resourceName,
     traceRequests,
 } from './trace-requests.ts';
 
@@ -62,16 +63,16 @@ void describe('traceRequests', () => {
         );
     });
 
-    void it('reads a request body from resources/ and masks secrets', () => {
+    void it('reads a request body from resources/', () => {
         const after = (n: number): string =>
             lines[lines.indexOf(requests[n]) + 1];
         assert.equal(
             after(1),
-            '    body: { "username": "FixtureUser", "password": "***", "status": true }'
+            '    body: { "username": "FixtureUser", "password": "fixture-pass", "status": true }'
         );
         assert.equal(
             after(2),
-            '    body: _token=***&username=FixtureUser&password=***'
+            '    body: _token=abc123&username=FixtureUser&password=fixture-pass'
         );
     });
 
@@ -113,15 +114,66 @@ void describe('parseNetwork', () => {
     });
 });
 
-void describe('maskSecrets', () => {
-    void it('masks password, token and secret values and keeps the rest', () => {
-        assert.equal(
-            maskSecrets('{"apiToken":"t1","name":"n","clientSecret":42}'),
-            '{"apiToken":"***","name":"n","clientSecret":"***"}'
+void describe('resourceName', () => {
+    void it('accepts a plain file name and nothing that leaves resources/', () => {
+        assert.equal(resourceName('ab12.json'), 'ab12.json');
+        for (const name of ['../x.json', '..', 'a/b.json', '/etc/hosts', 7]) {
+            assert.equal(resourceName(name), undefined, String(name));
+        }
+    });
+
+    void it('keeps a body file named outside resources/ unread', () => {
+        const dir = mkdtempSync(path.join(tmpdir(), 'trace-requests-'));
+        writeFileSync(path.join(dir, 'outside.txt'), 'not for the trace');
+        const line = JSON.stringify({
+            type: 'resource-snapshot',
+            snapshot: {
+                startedDateTime: '2026-12-05T09:00:00.000Z',
+                time: 1,
+                request: {
+                    method: 'POST',
+                    url: 'u',
+                    postData: { text: '', _sha1: '../outside.txt' },
+                },
+                response: { status: 200, content: { _sha1: '../x.json' } },
+            },
+        });
+        const [request] = parseNetwork(line, '0');
+        const body = requestBody(request, dir);
+        rmSync(dir, { recursive: true, force: true });
+        assert.equal(request.responseFile, undefined);
+        assert.equal(body, '(empty)');
+    });
+});
+
+void describe('traceRequests ordering', () => {
+    void it('orders files by number and puts a request with no start time last', () => {
+        const dir = mkdtempSync(path.join(tmpdir(), 'trace-requests-'));
+        mkdirSync(path.join(dir, 'resources'));
+        const snapshot = (started: string, url: string): string =>
+            JSON.stringify({
+                type: 'resource-snapshot',
+                snapshot: {
+                    startedDateTime: started,
+                    time: 1,
+                    request: { method: 'GET', url },
+                    response: { status: 200, content: {} },
+                },
+            });
+        writeFileSync(
+            path.join(dir, '10-trace.network'),
+            `${snapshot('', 'none')}\n${snapshot('2026-12-05T09:00:02.000Z', 'late')}\n`
         );
-        assert.equal(
-            maskSecrets('user=a&newPassword=p&x=1'),
-            'user=a&newPassword=***&x=1'
+        writeFileSync(
+            path.join(dir, '2-trace.network'),
+            `${snapshot('2026-12-05T09:00:01.000Z', 'early')}\n`
+        );
+        const lines = traceRequests(dir).split('\n');
+        rmSync(dir, { recursive: true, force: true });
+        assert.match(lines[0], /\(2-trace\.network, 10-trace\.network\)/);
+        assert.deepEqual(
+            lines.slice(1).map((line) => line.split('  ').at(-1)),
+            ['early', 'late', 'none']
         );
     });
 });
