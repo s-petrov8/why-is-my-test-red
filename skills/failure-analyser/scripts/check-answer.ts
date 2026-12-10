@@ -26,6 +26,9 @@ export const ANSWER_SCHEMA_URL = new URL(
 /** The contract version this checker validates, the schema's `schema_version`. */
 export const ANSWER_SCHEMA_VERSION = 1;
 
+/** The most lines reasoning.md may give its introduction, besides a `# ` title. */
+export const INTRO_LINES = 1;
+
 /** The most item lines reasoning.md may give one group under its heading. */
 export const ITEM_LINES_PER_GROUP = 4;
 
@@ -166,8 +169,8 @@ interface Section {
 }
 
 /**
- * Lists how reasoning.md breaks its layout: an optional `# ` title, then one
- * `## ` heading per group, numbered from 1 in the order of `groups`, naming the
+ * Lists how reasoning.md breaks its layout: an optional `# ` title and at most
+ * one intro line, then one `## ` heading per group, numbered from 1 in the order of `groups`, naming the
  * group's verdict and the short sha of its commit when it has one, each
  * followed by at most ITEM_LINES_PER_GROUP item lines. Blank lines don't
  * count. With no groups, the file holds at most ITEM_LINES_PER_GROUP lines
@@ -200,14 +203,15 @@ export function reasoningErrors(reasoning: string, answer: unknown): string[] {
     }
 
     const sections: Section[] = [];
+    let introLines = 0;
     for (const { line, number } of lines) {
         if (HEADING.test(line)) {
             sections.push({ heading: line, items: 0 });
         } else if (sections.length > 0) {
             sections[sections.length - 1].items += 1;
-        } else {
+        } else if (++introLines > INTRO_LINES) {
             errors.push(
-                `reasoning layout: line ${number} comes before the first "## " heading, where only a "# " title line may.`
+                `reasoning layout: line ${number} is one line too many before the first "## " heading, where only a "# " title and ${INTRO_LINES} intro line may come.`
             );
         }
     }

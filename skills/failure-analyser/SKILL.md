@@ -270,15 +270,14 @@ Set `flake: true` when a test both passed and failed on the same app and test co
 - `explanation` is plain words for a developer who has not seen the build.
 - `evidence` lists concrete items, each with its source: a file and line, a log line with its timestamp, a commit and the changed line, a run id. Say when a comparison is weaker, such as a run with no record or an unresolvable commit. Give one line, `run <id>: <test> passed on app <sha>, test <sha>`, for each test whose own last pass differs from `last_passed`.
 
-Check before you finish, once `reasoning.md` (step 10) is written too, with one run that covers both files and every run's report of the failing build:
+Check before you go on, right after writing `answer.json`, with every run's report of the failing build:
 
 ```bash
 node "${CLAUDE_SKILL_DIR}/scripts/check-answer.ts" answer.json \
-    --reports evidence/failing/"$(jq -r .artifact_prefix config.json)"*/json-report/results.json \
-    --reasoning reasoning.md
+    --reports evidence/failing/"$(jq -r .artifact_prefix config.json)"*/json-report/results.json
 ```
 
-It checks `answer.json` against the schema, that every failing test of the failing build is in exactly one group and that no group holds an id the lister didn't print, and the headings and line budget of `reasoning.md`. Each error is one line naming the rule and the group; fix them all and run it again. When it passes, it prints one line per group with its number, test count, verdict, short commit and confidence: check there that each `confidence` is consistent with its `verdict` and `leaning`.
+When no run has a `json-report/`, as for a build that failed outside the tests, leave out `--reports`. The checker checks `answer.json` against the schema, that every failing test of the failing build is in exactly one group, and that no group holds an id the lister didn't print. Each error is one line naming the rule and where it broke; fix them all and run it again. When it passes, it prints one line per group with its number, test count, verdict, short commit and confidence: check there that each `confidence` is consistent with its `verdict` and `leaning`.
 
 ### 10. Write `reasoning.md`
 
@@ -299,8 +298,8 @@ Each item ends with its outcome: `Ruled in.` for the cause behind the group's ve
 - Infra and test data: no restart or database error in the app logs during the test, and no record from another test or run clashes with the request. Ruled out.
 ```
 
-Each group's budget is its heading and at most 4 item lines under it. Every non-blank line under a heading counts, so an item on two lines counts twice; blank lines don't count. Nothing else goes in the file but an optional `# ` title line: no introduction or closing summary. Name each source in a few words and leave the quotes to the `evidence` in `answer.json`. When a group has more items than its budget holds, fold its infra and test data items into one line, and refer back to a range summary given under an earlier group instead of repeating it. With no groups, write at most 4 lines that name the failed step, and no heading.
+Each group's budget is its heading and at most 4 item lines under it. Every non-blank line under a heading counts; blank lines don't. Before the first heading, the file holds at most a `# ` title line and one intro line, such as the run where every test last passed. Name each source in a few words and leave the quotes to the `evidence` in `answer.json`. When a group's items don't fit, fold them in this order: its infra and test data items into one line; a reference to a range summary given under an earlier group into that same line, as in `Range, infra and test data: see group 1; ...`; then the commits on the path that are ruled out, beyond the ones that fit, into the range summary line, each by its short sha. With no groups, write at most 4 lines that name the failed step, and no heading.
 
-Check before you finish: the checker run in step 9 names each group whose heading is missing, out of the order of `groups` or without the group's verdict and short commit, and each group over its budget. Check yourself that each `Ruled in.` item matches its group's `verdict` and `commit`, and each `Leaning, not ruled in:` item its group's `leaning`.
+Check before you finish: run the step 9 command again, adding `--reasoning reasoning.md`. It also names each group whose heading is out of the order of `groups` or lacks the group's verdict and short commit, each group over its budget, and a heading count that doesn't match `groups`. Check yourself that each `Ruled in.` item matches its group's `verdict` and `commit`, and each `Leaning, not ruled in:` item its group's `leaning`.
 
 End with a short summary in chat: one line per group with its verdict, its confidence, its commit and the strongest piece of evidence.

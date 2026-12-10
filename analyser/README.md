@@ -182,9 +182,9 @@ One JSON file per failing build, `answer.json` in the analyser's working folder.
 node skills/failure-analyser/scripts/check-answer.ts answer.json
 ```
 
-prints that the answer matches, or exits 1 with one line per broken rule, each naming where in the answer it broke. `json-schema.ts` supports only the keywords the schema uses. It walks the whole schema once, when `check-answer.ts` loads, and refuses any other keyword anywhere in it, so no rule is skipped for an answer that happens not to reach it.
+prints that the answer matches and one line per group, or exits 1 with one line per broken rule, each naming where in the answer it broke. `json-schema.ts` supports only the keywords the schema uses. It walks the whole schema once, when `check-answer.ts` loads, and refuses any other keyword anywhere in it, so no rule is skipped for an answer that happens not to reach it.
 
-The skill runs it with two more options, which the workflow leaves out:
+The skill runs it with two more options, which the workflow leaves out: `--reports` right after writing `answer.json`, left out when no run has a report, and both once `reasoning.md` is written.
 
 ```bash
 node skills/failure-analyser/scripts/check-answer.ts answer.json \
@@ -192,7 +192,7 @@ node skills/failure-analyser/scripts/check-answer.ts answer.json \
     --reasoning reasoning.md
 ```
 
-`--reports` takes every run's report of the failing build and checks that each failing test, as `failing-tests.ts` lists it, is in exactly one group, and that no group holds any other id. `--reasoning` checks the layout of `reasoning.md`, below. Each broken rule is one line naming the rule and the group, numbered from 1 as in `reasoning.md`, with its index in `groups`. On success it prints one line per group: its number, test count, verdict (with the leaning for an undetermined group), short commit and confidence. Exit 2 means a report or `reasoning.md` could not be read.
+`--reports` takes every run's report of the failing build and checks that each failing test, as `failing-tests.ts` lists it, is in exactly one group, and that no group holds any other id. `--reasoning` checks the layout of `reasoning.md`, below. Each broken rule is one line naming the rule and where it broke; a group is named by its number from 1, as in `reasoning.md`, and its index in `groups`. On success it prints one line per group: its number, test count, verdict (with the leaning for an undetermined group), short commit and confidence. Exit 2 means a usage error, or a report or `reasoning.md` that could not be read.
 
 The shape:
 
@@ -243,7 +243,7 @@ The confidence rule is the one rule the schema leaves out: the scorer counts a g
 
 ## Analyser reasoning
 
-Beside `answer.json`, the analyser writes `reasoning.md`, in plain words. It has an optional `# ` title line and one `## ` heading per group, numbered from 1 in the order of `groups`, with the group's verdict and the short sha of its commit, and nothing else outside the groups. Each group gets its heading and at most 4 item lines; blank lines don't count. A build with no groups gets at most 4 lines naming the failed step. Under each heading come the commits, app or test repo, that touch code the failing tests run through, one summary line with the counts of the other commits in each compared range, then the infra events found or none, then the test data. Each item says in one or two lines what pointed to that cause and whether it was ruled in, ruled out or, below the 0.7 threshold, the group's leaning, with the missing link. `check-answer.ts --reasoning` checks the headings and the budget. It is for a person checking the verdicts; the scorer doesn't read it.
+Beside `answer.json`, the analyser writes `reasoning.md`, in plain words. It has an optional `# ` title line and at most one intro line, then one `## ` heading per group, numbered from 1 in the order of `groups`, with the group's verdict and the short sha of its commit. Each group gets its heading and at most 4 item lines; blank lines don't count. When the items don't fit, infra and test data share a line, and ruled-out commits on the path beyond the budget go into the range summary line by short sha. A build with no groups gets at most 4 lines naming the failed step. Under each heading come the commits, app or test repo, that touch code the failing tests run through, one summary line with the counts of the other commits in each compared range, then the infra events found or none, then the test data. Each item says in one line what pointed to that cause and whether it was ruled in, ruled out or, below the 0.7 threshold, the group's leaning, with the missing link. `check-answer.ts --reasoning` checks the headings and the budget. It is for a person checking the verdicts; the scorer doesn't read it.
 
 ## Evaluation
 
