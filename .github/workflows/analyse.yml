@@ -36,8 +36,11 @@ on:
                 default: false
         secrets:
             api_key:
-                description: The API key for the endpoint
-                required: true
+                description: The API key for the endpoint; give this or oauth_token
+                required: false
+            oauth_token:
+                description: A Claude subscription token from `claude setup-token`, for Anthropic's own endpoint
+                required: false
 
 permissions:
     actions: read
@@ -97,7 +100,7 @@ jobs:
                   node-version-file: why-is-my-test-red/.nvmrc
 
             - name: Install Claude Code
-              run: npm install --global @anthropic-ai/claude-code@2.1.126
+              run: npm install --global @anthropic-ai/claude-code@2.1.341
 
             # The subprocess env scrub runs every shell command of the agent in Claude Code's
             # sandbox, which needs bubblewrap and socat.
@@ -125,6 +128,7 @@ jobs:
               env:
                   GH_TOKEN: ${{ github.token }}
                   ANTHROPIC_API_KEY: ${{ secrets.api_key }}
+                  CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.oauth_token }}
                   MODEL: ${{ inputs.model || 'sonnet' }}
                   BASE_URL: ${{ inputs.base_url }}
                   CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1'
@@ -137,6 +141,9 @@ jobs:
                       {"sandbox": {"network": {"allowedDomains": ["github.com", "*.github.com",
                       "*.githubusercontent.com", "*.blob.core.windows.net"]}}}
               run: |
+                  # An empty secret arrives as an empty variable; drop it so the other one is used.
+                  [ -n "$ANTHROPIC_API_KEY" ] || unset ANTHROPIC_API_KEY
+                  [ -n "$CLAUDE_CODE_OAUTH_TOKEN" ] || unset CLAUDE_CODE_OAUTH_TOKEN
                   if [ -n "$BASE_URL" ]; then
                       # Another provider serves only its own models, so background calls use the same one.
                       export ANTHROPIC_BASE_URL="$BASE_URL" ANTHROPIC_DEFAULT_HAIKU_MODEL="$MODEL"
