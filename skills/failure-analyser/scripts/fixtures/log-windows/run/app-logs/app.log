@@ -1,0 +1,14 @@
+[26-Nov-2026 18:31:59 UTC] PHP Fatal error:  Uncaught PDOException: SQLSTATE[HY000] [2002] Connection refused in /var/www/html/src/vendor/doctrine/dbal/src/Driver/PDO/MySQL/Driver.php:33
+Stack trace:
+#0 /var/www/html/src/vendor/doctrine/dbal/src/Driver/PDO/MySQL/Driver.php(33): PDO->__construct()
+#1 /var/www/html/src/vendor/doctrine/dbal/src/Connection.php(378): Doctrine\DBAL\Driver\PDO\MySQL\Driver->connect()
+Next Doctrine\DBAL\Driver\PDO\Exception: SQLSTATE[HY000] [2002] Connection refused in /var/www/html/src/vendor/doctrine/dbal/src/Driver/PDO/Exception.php:28
+Stack trace:
+#0 /var/www/html/src/vendor/doctrine/dbal/src/Driver/PDO/MySQL/Driver.php(40): Doctrine\DBAL\Driver\PDO\Exception::new()
+[26-Nov-2026 18:32:00 UTC] PHP Fatal error:  Uncaught PDOException: PDO::__construct(): php_network_getaddresses: getaddrinfo for db failed: Temporary failure in name resolution in /var/www/html/src/vendor/doctrine/dbal/src/Driver/PDO/MySQL/Driver.php:33
+Stack trace:
+#0 /var/www/html/src/vendor/doctrine/dbal/src/Driver/PDO/MySQL/Driver.php(33): PDO->__construct()
+[26-Nov-2026 18:32:00 UTC] PHP Fatal error:  Uncaught PDOException: PDO::__construct(): php_network_getaddresses: getaddrinfo for db failed: Temporary failure in name resolution in /var/www/html/src/vendor/doctrine/dbal/src/Driver/PDO/MySQL/Driver.php:33
+Stack trace:
+#0 /var/www/html/src/vendor/doctrine/dbal/src/Driver/PDO/MySQL/Driver.php(33): PDO->__construct()
+[2026-11-26T18:32:41.500000+00:00] app.ERROR: Unauthorized [] []

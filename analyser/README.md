@@ -24,6 +24,10 @@ schema/
 ```
 
 - `skills/failure-analyser/scripts/failing-tests.ts`: prints the id of every failing test in a Playwright JSON report.
+- `skills/failure-analyser/scripts/source-lines.ts`: prints each failing test's error and the test code around each stack frame.
+- `skills/failure-analyser/scripts/log-windows.ts`: lays out one run's app logs against its tests: the timeline with stretches of failures, restart and shutdown lines, and each failing test's log window.
+- `skills/failure-analyser/scripts/trace-requests.ts`: lists a Playwright trace's requests from every context in time order.
+- `skills/failure-analyser/scripts/history-outcomes.ts`: prints each failing test's outcome in an earlier run's report.
 - `skills/failure-analyser/scripts/test-root.ts`: prints the Playwright config's folder in the test repo, the prefix that turns a test id's spec path into a repo path.
 - `skills/failure-analyser/scripts/config.ts`: prints a project's analyser config, `.github/why-is-my-test-red.yml`, as JSON.
 - `skills/failure-analyser/scripts/check-answer.ts`: checks an `answer.json` against the answer schema, `schema/answer.schema.json`, with the small validator in `json-schema.ts` beside it.

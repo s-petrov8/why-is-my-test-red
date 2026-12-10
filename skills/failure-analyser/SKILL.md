@@ -113,25 +113,51 @@ Every test that failed in any run of the failing build must end up in exactly on
 
 ### 4. Read each failure
 
-For each failing test, read from `results.json` its error, where in the test code it failed, its `startTime` and `duration`, and its folder under `test-results/`, one block per test:
+For each failing test, print what the report says about it and the test code around where it failed, with this skill's script. Check out the failing `test_sha` first, so the lines are the ones the build ran:
 
 ```bash
-jq -r --arg prefix "$TEST_ROOT" '(.config.configFile | sub("[^/]*$"; "")) as $root | def clean: (. // "") | gsub("\u001b\\[[0-9;]*m"; "");
-  .. | objects | select(has("specs")) | .specs[] | select(any(.tests[]; .status == "unexpected"))
-  | "### \(.file):\(.line) \(.title)", (.tests[].results[-1]
-  | "\(.status) \(.startTime) \(.duration)ms \((.attachments[0].path // "") | (split("/test-results/")[1] // "") | split("/")[0])",
-    ((.error.message | clean)[0:600]),
-    "at \((.error.stack | clean) | split("\n") | map(select(index($root) and (contains("/node_modules/") | not)) | split($root)[1] | $prefix + rtrimstr(")")) | .[0:3] | join(" | "))")' \
-  evidence/failing/<artifact_prefix>1/json-report/results.json
+timeout 180 git -C repos/tests checkout --quiet <failing test_sha>
+TEST_ROOT=$(cat test-root.txt)
+for report in evidence/failing/"$(jq -r .artifact_prefix config.json)"*/json-report/results.json; do
+    echo "== $report"
+    node "${CLAUDE_SKILL_DIR}/scripts/source-lines.ts" "$report" repos/tests "$TEST_ROOT"
+done
 ```
 
-The `at` frames are repo paths, with `TEST_ROOT` in front. Read the test source, and the page objects, fixtures and helpers it imports, at their repo paths too: `git -C repos/tests show "<test_sha>:${TEST_ROOT}<spec path>"`, and an import resolved against the spec's repo folder. When the message doesn't show the cause, read the rest of that test's result: `.error.snippet`, `[.steps[]?.title]`, `stdout` and `stderr`. Then read its files under `test-results/<folder>/`:
+For each failing test, the output has:
+
+- a `###` line with the spec's repo path, line and title, then the test's id;
+- its status, project, `startTime`, duration and folder under `test-results/`;
+- its error message (the first 600 characters);
+- about 8 lines either side of each stack frame in the test code, such as the spec, a page object, a fixture or a helper. Each frame's line is marked `>`.
+
+Paths are repo paths, with `TEST_ROOT` in front. A frame already shown for an earlier test is named `(shown above)`, not repeated. A file reported `not found` means the test root or the checkout is wrong; fix that before reading on.
+
+Read more source only where an excerpt doesn't show enough, such as the body of a page-object method or a helper the spec calls. Use `sed -n '<from>,<to>p' repos/tests/<repo path>`. When the message doesn't show the cause, read the rest of that test's result in `results.json`: `.error.snippet`, `[.steps[]?.title]`, `stdout` and `stderr`. Then read its files under `test-results/<folder>/` in the same run's artifact:
 
 - `error-context.md`: the error and the test source; for UI tests also the page as an accessibility snapshot at the moment of failure.
-- `trace.zip`: unzip it into the working folder. `*.network` files hold every request and response, with URL, method and status; response bodies are under `resources/`, named by the `_sha1` in the entry. `*.trace` files hold the actions and console messages.
+- `trace.zip`: unzip it into its own folder and list its requests with this skill's script:
+
+    ```bash
+    unzip -q -o "evidence/failing/<artifact_prefix>N/test-results/<folder>/trace.zip" -d "traces/<folder>"
+    node "${CLAUDE_SKILL_DIR}/scripts/trace-requests.ts" "traces/<folder>"
+    ```
+
+    It merges the trace's `*.network` files, one per browser or API context, into one list ordered by start time. Each line has the time, the context number, method, status, duration, URL and the response body's file. Read that file with `cat traces/<folder>/<file>`; its name already has its extension. POST, PUT, PATCH and DELETE bodies follow, shortened, with passwords and tokens masked. `NO RESPONSE` means the request got no answer, for example while the server was down. The `*.trace` files hold the actions and console messages.
+
 - Screenshots and videos for UI tests.
 
-Then read the application logs around each failure, from its `startTime` to `startTime + duration`: each file in the config's `logs`, under the run's artifact folder, whose `about` says what it holds (`jq -r '.logs[] | "\(.path)\t\(.about)"' config.json`). Read every line in that window, not only lines matching error words, and never filter with `grep -v`: an outage often starts with a plain notice, such as a database's normal shutdown or a web server's graceful restart. Logs differ in timestamp format, even within one file, and lines such as stack traces carry none, so find the window's first and last line numbers by timestamp (`grep -n`), then read the whole range between them with `sed -n '<first>,<last>p' <log path>`.
+Then read the application logs around each failure with this skill's log-window script, once for each run of the failing build that has a `results.json`. Save the output and read each file whole with the Read tool:
+
+```bash
+for run in evidence/failing/"$(jq -r .artifact_prefix config.json)"*/; do
+    [ -f "${run}json-report/results.json" ] || continue
+    node "${CLAUDE_SKILL_DIR}/scripts/log-windows.ts" "$run" config.json > "log-windows-$(basename "$run").txt"
+    echo "exit $? ${run}"
+done
+```
+
+It reads each file in the config's `logs`, whose `about` says what it holds. Section 1 lists every test by start time with its status, and numbers the stretches: runs of failing tests with no pass between them. Section 2 lists every restart, shutdown, database stop and start, OOM kill and container exit in each log, and the test it fell during or between. Section 3 shows the log lines inside each stretch, and section 4 gives each failing test's window, from its `startTime` to `startTime + duration` padded by a second, with that window's line numbers in each log. A window shows every non-access line, and every access line with status 400 or above or a slow one, and counts the other access lines; `(#n)` after a line number names the failing tests whose window holds the line. An outage often starts with a plain notice, such as a database's normal shutdown or a web server's graceful restart, so read sections 2 and 3 before you explain a failure, and don't search the logs for error words instead. The script folds stack frames and repeated lines; to read a window whole, run `sed -n '<first>,<last>p' <log path>` on the line range it gives. A log the config names but the run lacks is reported as missing.
 
 ### 5. Find earlier CI runs where those tests were successful
 
@@ -150,13 +176,21 @@ A run's conclusion doesn't matter: a failed run still shows which tests passed. 
 ```bash
 gh api -X GET "repos/$TEST_REPO/actions/runs/<run id>/artifacts" --jq '.artifacts[] | [.name, .expired] | @tsv'
 timeout 180 gh run download <run id> -R "$TEST_REPO" -n "$(jq -r .artifact_prefix config.json)1" -D evidence/history/<run id>
-jq -r '(.config.configFile | sub("[^/]*$"; "")) as $root | (.config.rootDir + "/" | ltrimstr($root)) as $dir
-  | def specs($d): (.specs[]? | "\($dir)\(.file) > \(($d + [.title]) | join(" > "))\t\([.tests[].status] | unique | join(","))"),
-         (.suites[]? | specs($d + [.title | select(. != "")]));
-       .suites[] | specs([])' evidence/history/<run id>/json-report/results.json
+node "${CLAUDE_SKILL_DIR}/scripts/history-outcomes.ts" \
+    evidence/failing/"$(jq -r .artifact_prefix config.json)"*/json-report/results.json \
+    evidence/history/<run id>/json-report/results.json
 ```
 
-This prints every test id with its outcome. The test passed when its outcome is `expected`. If the first run's artifact is missing, take another one from the listing. Artifacts expire after the workflow's retention period, and every run has the same one, so once a run's artifacts are all `expired`, every older run's are too: stop the walk there, and say in each affected group's evidence that the history ran out at the retention limit.
+This prints one line for each test that failed in any run of the failing build. Each line has the test's id, a tab, and its outcome in that history run:
+
+- `passed`;
+- `failed: <first line of its error>`;
+- `flaky`: it failed, then passed on a retry;
+- `skipped`;
+- `interrupted`: the run stopped during the test, which says nothing about the test;
+- `absent`: the test is not in the report.
+
+The ids are step 3's, even when the two runs checked out into different folders. Only `passed` counts as a pass. If the first run's artifact is missing, take another one from the listing. Artifacts expire after the workflow's retention period, and every run has the same one, so once a run's artifacts are all `expired`, every older run's are too: stop the walk there, and say in each affected group's evidence that the history ran out at the retention limit.
 
 **Only runs on the failing build's line of history count.** A run counts when its app commit and its test commit are both ancestors of the failing build's. A branch merged into that line keeps its runs; unmerged work, such as another branch on the fork or a test-repo branch still under review, is skipped. Check the test commit first, before any download: a run's `headSha` in `history.tsv` is its `test_sha`. Then take the run's app commit from its record, read as in step 2, and check that too:
 
@@ -202,7 +236,7 @@ The app commits are those from step 5, with the tag's commit for a released imag
 
 Read every commit's diff in full, not only its message: messages can be misleading and a small change can hide among ordinary ones. Note what each commit changes in behaviour, such as a comparison, a condition, a default, a validation, a status code, a label or a response field.
 
-Compare the application logs too: the same test's window in its last passing run against the failing build. An error or status that appears only in the failing build is strong evidence. Errors present in both are background noise.
+Compare the application logs too: the same test's window in its last passing run against the failing build. For the passing run, run the log-window script on that run's artifact, take the test's start and end from its section 1, and read that range of its logs with `sed -n`. An error or status that appears only in the failing build is strong evidence. Errors present in both are background noise.
 
 ### 7. Group the failures and connect each group to evidence
 
@@ -210,7 +244,7 @@ Group tests that fail for one cause: the same broken endpoint, screen, rule or d
 
 A group has one cause, so it names one commit. When two commits each explain some of a group's tests, even commits to the same file whose tests are in the same spec, split the group: each commit gets its own group, holding only the tests its diff explains.
 
-An infra event is one outage of one part, from its first sign in the logs to its recovery: for example a database shutdown until the database accepts connections again, or an app restart until the app answers again. Two outages are two events and two groups, even when they come seconds apart and share the verdict. A test that passes between two failing stretches ends the first outage, so what fails after it is a second event, not part of the first one's recovery. A restart of the app container is its own event unless its log shows the restart came from the database outage. To find the stretches, list every test in `results.json` by start time with its status, then put each failing test with the outage it ran during, by comparing its start and end with the log timestamps. Quote each outage's first and recovery lines in its group's evidence.
+An infra event is one outage of one part, from its first sign in the logs to its recovery: for example a database shutdown until the database accepts connections again, or an app restart until the app answers again. Two outages are two events and two groups, even when they come seconds apart and share the verdict. A test that passes between two failing stretches ends the first outage, so what fails after it is a second event, not part of the first one's recovery. A restart of the app container is its own event unless its log shows the restart came from the database outage. To find the stretches, read sections 1 and 2 of the log-window output from step 4: section 1 lists every test by start time and numbers the stretches, and section 2 places each restart, shutdown and recovery line during or between tests. Put each failing test with the outage it ran during by comparing its start and end with those lines. A stretch is not a group by itself: a test in it can still fail for another cause, such as a code change. Quote each outage's first and recovery lines in its group's evidence.
 
 For each group, trace the chain from cause to symptom: the commit or event, the code path the tests use (the endpoint or screen in the test source and in the trace), and the observed difference (expected versus received, a status code, a missing element, a log line). The diff must explain the received value, not only touch the same area. Check this for each test in the group, not only for the group as a whole. A test whose error the group's cause doesn't explain leaves the group: it goes to the cause that does explain it, to the infra event it ran during, or to a group of its own. When two causes could both explain a test, choose the one on the code path the test actually uses: read the test's source, with the helpers and fixtures it calls, and the requests in its trace, and pick the commit that changed code on that path. A change to a test helper or fixture is on the path of every test that calls it. This matters most for a broad cause, such as a shared helper many endpoints use, which can seem to explain every failure in its area.
 

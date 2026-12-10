@@ -1,0 +1,16 @@
+{
+    "test_workflow": "suite.yml",
+    "artifact_prefix": "evidence-run-",
+    "test_paths": ["tests/**"],
+    "logs": [
+        {
+            "path": "app-logs/containers.log",
+            "about": "Apache, PHP and database lines"
+        },
+        { "path": "app-logs/app.log", "about": "The app's own log" },
+        {
+            "path": "app-logs/missing.log",
+            "about": "A log this run did not write"
+        }
+    ]
+}
