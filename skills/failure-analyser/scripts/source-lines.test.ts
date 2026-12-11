@@ -59,6 +59,18 @@ void describe('sourceLines', () => {
         assert.doesNotMatch(text, /\u001b/);
     });
 
+    void it('names the failing step, from the outermost to the innermost', () => {
+        assert.match(
+            eligible,
+            /^failing step: THEN the type they hold days of is listed > AND the other type is not$/m
+        );
+        assert.doesNotMatch(eligible, /GIVEN an employee/);
+    });
+
+    void it('prints no failing step for a test without steps', () => {
+        assert.doesNotMatch(overlap, /^failing step:/m);
+    });
+
     void it('reads the last attempt of a retried test', () => {
         assert.match(overlap, /^timedOut {2}chromium {2}2026-12-05T09:43:02/m);
         assert.match(overlap, /chromium-retry1$/m);
