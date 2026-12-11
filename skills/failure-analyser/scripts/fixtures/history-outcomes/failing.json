@@ -1,0 +1,174 @@
+{
+    "config": {
+        "rootDir": "/home/runner/work/orangehrm/orangehrm/e2e/tests",
+        "configFile": "/home/runner/work/orangehrm/orangehrm/e2e/playwright.config.ts"
+    },
+    "suites": [
+        {
+            "title": "app/api/leaveValidation.spec.ts",
+            "file": "app/api/leaveValidation.spec.ts",
+            "specs": [],
+            "suites": [
+                {
+                    "title": "api/v2/leave validation",
+                    "file": "app/api/leaveValidation.spec.ts",
+                    "specs": [
+                        {
+                            "title": "should answer 422 when a leave request omits its duration",
+                            "file": "app/api/leaveValidation.spec.ts",
+                            "line": 156,
+                            "tests": [
+                                {
+                                    "projectName": "chromium",
+                                    "status": "skipped",
+                                    "results": [
+                                        {
+                                            "status": "skipped",
+                                            "startTime": "2026-12-05T09:41:22.234Z",
+                                            "duration": 0
+                                        }
+                                    ]
+                                }
+                            ]
+                        },
+                        {
+                            "title": "should answer 422 on each field of a leave request holding an invalid value",
+                            "file": "app/api/leaveValidation.spec.ts",
+                            "line": 183,
+                            "tests": [
+                                {
+                                    "projectName": "chromium",
+                                    "status": "unexpected",
+                                    "results": [
+                                        {
+                                            "status": "failed",
+                                            "startTime": "2026-12-05T09:41:22.235Z",
+                                            "duration": 895,
+                                            "error": {
+                                                "message": "Error: \u001b[2mexpect(\u001b[22m\u001b[31mreceived\u001b[39m\u001b[2m).\u001b[22mtoBe\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m) // Object.is equality\u001b[22m\n\nExpected: \u001b[32m422\u001b[39m\nReceived: \u001b[31m200\u001b[39m",
+                                                "stack": "Error: \u001b[2mexpect(\u001b[22m\u001b[31mreceived\u001b[39m\u001b[2m).\u001b[22mtoBe\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m) // Object.is equality\u001b[22m\n\nExpected: \u001b[32m422\u001b[39m\nReceived: \u001b[31m200\u001b[39m\n    at /home/runner/work/orangehrm/orangehrm/e2e/tests/app/api/leaveValidation.spec.ts:207:36\n    at /home/runner/work/orangehrm/orangehrm/e2e/tests/app/api/leaveValidation.spec.ts:199:17",
+                                                "location": {
+                                                    "file": "/home/runner/work/orangehrm/orangehrm/e2e/tests/app/api/leaveValidation.spec.ts",
+                                                    "column": 36,
+                                                    "line": 207
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            ]
+                        }
+                    ]
+                }
+            ]
+        },
+        {
+            "title": "app/functional/applyLeave.spec.ts",
+            "file": "app/functional/applyLeave.spec.ts",
+            "specs": [],
+            "suites": [
+                {
+                    "title": "functional apply leave",
+                    "file": "app/functional/applyLeave.spec.ts",
+                    "specs": [
+                        {
+                            "title": "should list only eligible leave types and warn when the balance is not sufficient",
+                            "file": "app/functional/applyLeave.spec.ts",
+                            "line": 15,
+                            "tests": [
+                                {
+                                    "projectName": "chromium",
+                                    "status": "unexpected",
+                                    "results": [
+                                        {
+                                            "status": "failed",
+                                            "startTime": "2026-12-05T09:42:16.813Z",
+                                            "duration": 11696,
+                                            "error": {
+                                                "message": "Error: \u001b[2mexpect(\u001b[22m\u001b[31mlocator\u001b[39m\u001b[2m).\u001b[22mtoHaveCount\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m)\u001b[22m failed\n\nLocator:  getByRole('option', { name: 'Zz Oriental wT4GkOdrQ2', exact: true })\nExpected: \u001b[32m0\u001b[39m\nReceived: \u001b[31m1\u001b[39m\nTimeout:  10000ms\n\nCall log:\n\u001b[2m  - Expect \"toHaveCount\" with timeout 10000ms\u001b[22m\n\u001b[2m  - waiting for getByRole('option', { name: 'Zz Oriental wT4GkOdrQ2', exact: true })\u001b[22m\n\u001b[2m    24 × locator resolved to 1 element\u001b[22m\n\u001b[2m       - unexpected value \"1\"\u001b[22m\n",
+                                                "stack": "Error: \u001b[2mexpect(\u001b[22m\u001b[31mlocator\u001b[39m\u001b[2m).\u001b[22mtoHaveCount\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m)\u001b[22m failed\n\nLocator:  getByRole('option', { name: 'Zz Oriental wT4GkOdrQ2', exact: true })\nExpected: \u001b[32m0\u001b[39m\nReceived: \u001b[31m1\u001b[39m\nTimeout:  10000ms\n\nCall log:\n\u001b[2m  - Expect \"toHaveCount\" with timeout 10000ms\u001b[22m\n\u001b[2m  - waiting for getByRole('option', { name: 'Zz Oriental wT4GkOdrQ2', exact: true })\u001b[22m\n\u001b[2m    24 × locator resolved to 1 element\u001b[22m\n\u001b[2m       - unexpected value \"1\"\u001b[22m\n\n    at /home/runner/work/orangehrm/orangehrm/e2e/tests/app/functional/applyLeave.spec.ts:40:19\n    at /home/runner/work/orangehrm/orangehrm/e2e/tests/app/functional/applyLeave.spec.ts:34:13",
+                                                "location": {
+                                                    "file": "/home/runner/work/orangehrm/orangehrm/e2e/tests/app/functional/applyLeave.spec.ts",
+                                                    "column": 19,
+                                                    "line": 40
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            ]
+                        },
+                        {
+                            "title": "should show the conflicting leave and create nothing when a request overlaps",
+                            "file": "app/functional/applyLeave.spec.ts",
+                            "line": 78,
+                            "tests": [
+                                {
+                                    "projectName": "chromium",
+                                    "status": "unexpected",
+                                    "results": [
+                                        {
+                                            "status": "failed",
+                                            "startTime": "2026-12-05T09:42:29.151Z",
+                                            "duration": 12016,
+                                            "error": {
+                                                "message": "Error: \u001b[2mexpect(\u001b[22m\u001b[31mlocator\u001b[39m\u001b[2m).\u001b[22mtoBeVisible\u001b[2m(\u001b[22m\u001b[2m)\u001b[22m failed\n\nLocator: locator('.oxd-toast').getByText('Failed to Submit')\nExpected: visible\nTimeout: 10000ms\nError: element(s) not found\n\nCall log:\n\u001b[2m  - Expect \"toBeVisible\" with timeout 10000ms\u001b[22m\n\u001b[2m  - waiting for locator('.oxd-toast').getByText('Failed to Submit')\u001b[22m\n",
+                                                "stack": "Error: \u001b[2mexpect(\u001b[22m\u001b[31mlocator\u001b[39m\u001b[2m).\u001b[22mtoBeVisible\u001b[2m(\u001b[22m\u001b[2m)\u001b[22m failed\n\nLocator: locator('.oxd-toast').getByText('Failed to Submit')\nExpected: visible\nTimeout: 10000ms\nError: element(s) not found\n\nCall log:\n\u001b[2m  - Expect \"toBeVisible\" with timeout 10000ms\u001b[22m\n\u001b[2m  - waiting for locator('.oxd-toast').getByText('Failed to Submit')\u001b[22m\n\n    at /home/runner/work/orangehrm/orangehrm/e2e/tests/app/functional/applyLeave.spec.ts:106:66\n    at /home/runner/work/orangehrm/orangehrm/e2e/tests/app/functional/applyLeave.spec.ts:105:13",
+                                                "location": {
+                                                    "file": "/home/runner/work/orangehrm/orangehrm/e2e/tests/app/functional/applyLeave.spec.ts",
+                                                    "column": 66,
+                                                    "line": 106
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            ]
+                        }
+                    ]
+                }
+            ]
+        },
+        {
+            "title": "app/functional/employeeList.spec.ts",
+            "file": "app/functional/employeeList.spec.ts",
+            "specs": [],
+            "suites": [
+                {
+                    "title": "functional PIM employee list search",
+                    "file": "app/functional/employeeList.spec.ts",
+                    "specs": [
+                        {
+                            "title": "should find the employee by name",
+                            "file": "app/functional/employeeList.spec.ts",
+                            "line": 18,
+                            "tests": [
+                                {
+                                    "projectName": "chromium",
+                                    "status": "unexpected",
+                                    "results": [
+                                        {
+                                            "status": "failed",
+                                            "startTime": "2026-12-05T09:42:41.912Z",
+                                            "duration": 31034,
+                                            "error": {
+                                                "message": "TimeoutError: page.waitForResponse: Timeout 30000ms exceeded while waiting for event \"response\"",
+                                                "stack": "TimeoutError: page.waitForResponse: Timeout 30000ms exceeded while waiting for event \"response\"\n    at EmployeeListPage.waitForEmployeeList (/home/runner/work/orangehrm/orangehrm/e2e/pages/app/employeeList.page.ts:172:26)\n    at EmployeeListPage.openEmployeeList (/home/runner/work/orangehrm/orangehrm/e2e/pages/app/employeeList.page.ts:103:18)\n    at /home/runner/work/orangehrm/orangehrm/e2e/tests/app/functional/employeeList.spec.ts:15:45",
+                                                "location": {
+                                                    "file": "/home/runner/work/orangehrm/orangehrm/e2e/pages/app/employeeList.page.ts",
+                                                    "column": 26,
+                                                    "line": 172
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            ]
+                        }
+                    ]
+                }
+            ]
+        }
+    ],
+    "errors": []
+}

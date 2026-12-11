@@ -1,0 +1,162 @@
+{
+    "config": {
+        "rootDir": "/home/runner/work/repo/repo/tests",
+        "configFile": "/home/runner/work/repo/repo/playwright.config.ts"
+    },
+    "suites": [
+        {
+            "title": "api/leave.spec.ts",
+            "file": "api/leave.spec.ts",
+            "specs": [],
+            "suites": [
+                {
+                    "title": "leave",
+                    "file": "api/leave.spec.ts",
+                    "specs": [
+                        {
+                            "title": "lists leave types",
+                            "file": "api/leave.spec.ts",
+                            "line": 1,
+                            "column": 1,
+                            "tests": [
+                                {
+                                    "projectName": "chromium",
+                                    "status": "expected",
+                                    "results": [
+                                        {
+                                            "status": "passed",
+                                            "retry": 0,
+                                            "startTime": "2026-11-26T18:31:57.000Z",
+                                            "duration": 500
+                                        }
+                                    ]
+                                }
+                            ]
+                        },
+                        {
+                            "title": "cancels leave",
+                            "file": "api/leave.spec.ts",
+                            "line": 1,
+                            "column": 1,
+                            "tests": [
+                                {
+                                    "projectName": "chromium",
+                                    "status": "unexpected",
+                                    "results": [
+                                        {
+                                            "status": "failed",
+                                            "retry": 0,
+                                            "startTime": "2026-11-26T18:31:58.983Z",
+                                            "duration": 866
+                                        }
+                                    ]
+                                }
+                            ]
+                        },
+                        {
+                            "title": "rejects overlapping leave",
+                            "file": "api/leave.spec.ts",
+                            "line": 1,
+                            "column": 1,
+                            "tests": [
+                                {
+                                    "projectName": "chromium",
+                                    "status": "unexpected",
+                                    "results": [
+                                        {
+                                            "status": "failed",
+                                            "retry": 0,
+                                            "startTime": "2026-11-26T18:32:00.453Z",
+                                            "duration": 58
+                                        }
+                                    ]
+                                }
+                            ]
+                        },
+                        {
+                            "title": "approves leave",
+                            "file": "api/leave.spec.ts",
+                            "line": 1,
+                            "column": 1,
+                            "tests": [
+                                {
+                                    "projectName": "chromium",
+                                    "status": "expected",
+                                    "results": [
+                                        {
+                                            "status": "passed",
+                                            "retry": 0,
+                                            "startTime": "2026-11-26T18:32:06.800Z",
+                                            "duration": 776
+                                        }
+                                    ]
+                                }
+                            ]
+                        },
+                        {
+                            "title": "updates the leave period",
+                            "file": "api/leave.spec.ts",
+                            "line": 1,
+                            "column": 1,
+                            "tests": [
+                                {
+                                    "projectName": "chromium",
+                                    "status": "unexpected",
+                                    "results": [
+                                        {
+                                            "status": "failed",
+                                            "retry": 0,
+                                            "startTime": "2026-11-26T18:32:41.031Z",
+                                            "duration": 15562
+                                        }
+                                    ]
+                                }
+                            ]
+                        },
+                        {
+                            "title": "rejects leave",
+                            "file": "api/leave.spec.ts",
+                            "line": 1,
+                            "column": 1,
+                            "tests": [
+                                {
+                                    "projectName": "chromium",
+                                    "status": "expected",
+                                    "results": [
+                                        {
+                                            "status": "passed",
+                                            "retry": 0,
+                                            "startTime": "2026-11-26T18:32:57.892Z",
+                                            "duration": 1758
+                                        }
+                                    ]
+                                }
+                            ]
+                        },
+                        {
+                            "title": "assigns leave",
+                            "file": "api/leave.spec.ts",
+                            "line": 1,
+                            "column": 1,
+                            "tests": [
+                                {
+                                    "projectName": "chromium",
+                                    "status": "skipped",
+                                    "results": [
+                                        {
+                                            "status": "skipped",
+                                            "retry": 0,
+                                            "startTime": "2026-11-26T18:33:00.000Z",
+                                            "duration": 0
+                                        }
+                                    ]
+                                }
+                            ]
+                        }
+                    ]
+                }
+            ]
+        }
+    ],
+    "errors": []
+}

@@ -1,0 +1,13 @@
+db-1   | 2026-11-26T18:31:59.838327571Z 2026-11-26 18:31:59 0 [Note] mariadbd (initiated by: unknown): Normal shutdown
+db-1   | 2026-11-26T18:31:59.884468345Z 2026-11-26 18:31:59 0 [Note] mariadbd: Shutdown complete
+db-1   | 2026-11-26T18:32:06.473039256Z 2026-11-26 18:32:06 0 [Note] mariadbd: ready for connections.
+app-1  | 2026-11-26T18:31:58.292431824Z 172.18.0.1 - - [26/Nov/2026:18:31:58 +0000] "POST /web/index.php/api/v2/leave/leave-requests HTTP/1.1" 200 336 "-" "Mozilla/5.0"
+app-1  | 2026-11-26T18:31:59.747086552Z 172.18.0.1 - - [26/Nov/2026:18:31:59 +0000] "DELETE /web/index.php/api/v2/leave/leave-entitlements HTTP/1.1" 400 258 "-" "Mozilla/5.0"
+app-1  | 2026-11-26T18:31:59.850456786Z 172.18.0.1 - - [26/Nov/2026:18:31:59 +0000] "DELETE /web/index.php/api/v2/admin/users HTTP/1.1" 500 211 "-" "Mozilla/5.0"
+app-1  | 2026-11-26T18:32:00.515875519Z 172.18.0.1 - - [26/Nov/2026:18:32:00 +0000] "GET /web/index.php/api/v2/leave/leave-types?limit=50 HTTP/1.1" 500 211 "-" "Mozilla/5.0"
+app-1  | 2026-11-26T18:32:00.540112233Z 172.18.0.1 - - [26/Nov/2026:18:32:00 +0000] "GET /web/index.php/api/v2/leave/leave-types?limit=50 HTTP/1.1" 500 211 "-" "Mozilla/5.0"
+app-1  | 2026-11-26T18:32:55.179672308Z 172.18.0.1 - - [26/Nov/2026:18:32:10 +0000] "GET /web/index.php/api/v2/leave/leave-period HTTP/1.1" 200 378 "-" "Mozilla/5.0"
+app-1  | 2026-11-26T18:32:56.561213620Z [Thu Nov 26 18:32:56.560938 2026] [mpm_prefork:notice] [pid 1:tid 1] AH00170: caught SIGWINCH, shutting down gracefully
+app-1  | 2026-11-26T18:32:57.808710489Z AH00558: apache2: Could not reliably determine the server's fully qualified domain name, using 172.18.0.3. Set the 'ServerName' directive globally to suppress this message
+app-1  | 2026-11-26T18:32:57.828315641Z [Thu Nov 26 18:32:57.828228 2026] [mpm_prefork:notice] [pid 1:tid 1] AH00163: Apache/2.4.67 (Debian) PHP/8.3.31 configured -- resuming normal operations
+app-1  | 2026-11-26T18:32:58.447790890Z 172.18.0.1 - - [26/Nov/2026:18:32:58 +0000] "GET /web/index.php/auth/login HTTP/1.1" 200 1516 "-" "Mozilla/5.0"
