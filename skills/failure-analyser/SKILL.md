@@ -311,11 +311,23 @@ Set `flake: true` when a test both passed and failed on the same app and test co
 - `explanation` is plain words for a developer who has not seen the build.
 - `evidence` lists concrete items, each with its source: a file and line, a log line with its timestamp, a commit and the changed line, a run id. Say when a comparison is weaker, such as a run with no record or an unresolvable commit. Give one line, `run <id>: <test> passed on app <sha>, test <sha>`, for each test whose own last pass differs from `last_passed`.
 
-Check before you finish: `node "${CLAUDE_SKILL_DIR}/scripts/check-answer.ts" answer.json` passes (fix each rule it names and run it again), every failing test of the failing build in exactly one group, every id copied exactly from the lister, and `confidence` consistent with `verdict` and `leaning`.
+Write `answer.json` and check it in one command, with every run's report of the failing build. The quoted `'EOF'` keeps the shell from expanding anything in the JSON:
+
+```bash
+cat > answer.json <<'EOF'
+{ ... }
+EOF
+node "${CLAUDE_SKILL_DIR}/scripts/check-answer.ts" answer.json \
+    --reports evidence/failing/"$(jq -r .artifact_prefix config.json)"*/json-report/results.json
+```
+
+To fix an error, edit the file and run the checker again.
+
+When no run has a `json-report/`, as for a build that failed outside the tests, leave out `--reports`. The checker checks `answer.json` against the schema, that every failing test of the failing build is in exactly one group, and that no group holds an id the lister didn't print. Each error is one line naming the rule and where it broke; fix them all and run it again. When it passes, it prints one line per group with its number, test count, verdict, short commit and confidence: check there that each `confidence` is consistent with its `verdict` and `leaning`.
 
 ### 10. Write `reasoning.md`
 
-Next to `answer.json`, write `reasoning.md` for a developer who wants to check the verdicts. Give each group a heading, in the order of `groups`: its number, a few words on the symptom, its verdict and, when set, the short sha of its commit. Under the heading, give one item per candidate cause, each one or two plain lines: what pointed to it, and what ruled it in or out.
+Next to `answer.json`, write `reasoning.md` for a developer who wants to check the verdicts. Give each group a heading, in the order of `groups`: its number, a few words on the symptom, its verdict and, when set, the short sha of its commit. Under the heading, give one item per candidate cause, each one plain line: what pointed to it, and what ruled it in or out.
 
 - **Commits**: one item per `>` commit, app or test repo, that touches code the failing tests run through, by the test in step 8. Each compared range then gets one summary line for its other commits, with their counts. When groups share a range, give its summary under the first of them and refer back to it.
 - **Infra**: one item, naming the events found, or saying none were.
@@ -329,12 +341,11 @@ Each item ends with its outcome: `Ruled in.` for the cause behind the group's ve
 - App `<short sha>`: changes the date check the endpoint calls, and the new check rejects a one-day request, which matches the 422. Ruled in.
 - Test `<short sha>`: changes the leave request factory, but it builds the same dates as in the last passing run. Ruled out.
 - Range `<short sha>...<short sha>`: 5 other app commits and 2 other test commits touch nothing on the failing path. Ruled out.
-- Infra: no container restart or database error in the app logs during the test. Ruled out.
-- Test data: no record from another test or run clashes with the request. Ruled out.
+- Infra and test data: no restart or database error in the app logs during the test, and no record from another test or run clashes with the request. Ruled out.
 ```
 
-Keep the whole file to 40 lines at most. Name each source in a few words and leave the quotes to the `evidence` in `answer.json`. Plan the lines before you write, so the file fits the first time: one heading per group plus one line per item, no blank lines between items, and with many groups, fold a group's infra and test data items into one line.
+Each group's budget is its heading and at most 4 item lines under it. Every non-blank line under a heading counts; blank lines don't. Before the first heading, the file holds at most a `# ` title line and one intro line, such as the run where every test last passed. Name each source in a few words and leave the quotes to the `evidence` in `answer.json`. When a group's items don't fit, fold them in this order: its infra and test data items into one line; a reference to a range summary given under an earlier group into that same line, as in `Range, infra and test data: see group 1; ...`; then the commits on the path that are ruled out, beyond the ones that fit, into the range summary line, each by its short sha. With no groups, write at most 4 lines that name the failed step, and no heading.
 
-Check before you finish: one heading per group, in the order of `groups`; each `Ruled in.` item matches its group's `verdict` and `commit`, and each `Leaning, not ruled in:` item its group's `leaning`; 40 lines at most (`wc -l reasoning.md`).
+Write and check it in one command too: `cat > reasoning.md <<'EOF'`, then the checker command of step 9 with `--reasoning reasoning.md` added. It also names each group whose heading is out of the order of `groups` or lacks the group's verdict and short commit, each group over its budget, and a heading count that doesn't match `groups`. Check yourself that each `Ruled in.` item matches its group's `verdict` and `commit`, and each `Leaning, not ruled in:` item its group's `leaning`.
 
 End with a short summary in chat: one line per group with its verdict, its confidence, its commit and the strongest piece of evidence.
