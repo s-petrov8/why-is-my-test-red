@@ -25,6 +25,32 @@
                                             "status": "failed",
                                             "startTime": "2026-12-05T09:42:20.004Z",
                                             "duration": 10912,
+                                            "steps": [
+                                                {
+                                                    "title": "GIVEN an employee who holds days of one leave type",
+                                                    "duration": 812
+                                                },
+                                                {
+                                                    "title": "THEN the type they hold days of is listed",
+                                                    "duration": 10044,
+                                                    "error": {
+                                                        "message": "Error: expect(locator).toHaveCount(expected) failed"
+                                                    },
+                                                    "steps": [
+                                                        {
+                                                            "title": "AND it is listed",
+                                                            "duration": 31
+                                                        },
+                                                        {
+                                                            "title": "AND the other type is not",
+                                                            "duration": 10010,
+                                                            "error": {
+                                                                "message": "Error: expect(locator).toHaveCount(expected) failed"
+                                                            }
+                                                        }
+                                                    ]
+                                                }
+                                            ],
                                             "error": {
                                                 "message": "Error: \u001b[2mexpect(\u001b[22m\u001b[31mlocator\u001b[39m\u001b[2m).\u001b[22mtoHaveCount\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m)\u001b[22m failed\n\nLocator:  getByRole('option', { name: 'Zz Oriental wT4GkOdrQ2', exact: true })\nExpected: \u001b[32m0\u001b[39m\nReceived: \u001b[31m1\u001b[39m\nTimeout:  10000ms",
                                                 "stack": "Error: \u001b[2mexpect(\u001b[22m\u001b[31mlocator\u001b[39m\u001b[2m).\u001b[22mtoHaveCount failed\n    at /home/runner/work/orangehrm/orangehrm/e2e/tests/app/functional/applyLeave.spec.ts:23:15\n    at /home/runner/work/orangehrm/orangehrm/e2e/tests/app/functional/applyLeave.spec.ts:17:9",

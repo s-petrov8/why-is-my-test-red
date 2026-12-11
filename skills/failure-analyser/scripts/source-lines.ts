@@ -4,7 +4,8 @@
  * its spec file's repo path and line with the title, its id, status,
  * project, start time, duration and `test-results/` folder, the error
  * message without colour codes (first 600 characters) and the first line of
- * any further error, then about 8 lines either side of each frame's line,
+ * any further error, the titles of the failing step and the failing steps
+ * inside it, then about 8 lines either side of each frame's line,
  * with the frame's line marked `>`. A file whose frame lines were all
  * printed for an earlier test is named, not printed again.
  *
@@ -24,6 +25,7 @@ import { pathToFileURL } from 'node:url';
 import {
     type ReportEntry,
     type ReportResult,
+    type ReportStep,
     isFailing,
     reportTests,
     stripAnsi,
@@ -182,6 +184,16 @@ export function sourceLines(
     return blocks.join('\n\n');
 }
 
+/**
+ * The titles of the first failing step and of the failing steps inside it,
+ * from the outermost to the innermost.
+ */
+export function failingSteps(steps: ReportStep[] | undefined): string[] {
+    const failed = steps?.find((step) => step.error);
+    if (!failed) return [];
+    return [failed.title ?? '(untitled step)', ...failingSteps(failed.steps)];
+}
+
 function block(
     { id, specPath, spec, test }: ReportEntry,
     configDir: string,
@@ -217,6 +229,8 @@ function block(
             : message || '(no error message)',
         ...more,
     ];
+    const steps = failingSteps(result?.steps);
+    if (steps.length > 0) out.push(`failing step: ${steps.join(' > ')}`);
     const frames = testCodeFrames(result, configDir, testRoot);
     if (frames.length === 0) {
         out.push('', 'no stack frame in the test code');

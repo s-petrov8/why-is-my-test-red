@@ -130,6 +130,7 @@ If a file is too large for one Read, list its tests with `grep -n '^### ' source
 - a `###` line with the spec's repo path, line and title, then the test's id;
 - its status, project, `startTime`, duration and folder under `test-results/`;
 - its error message (the first 600 characters), and an `also:` line for each further error, such as a soft assertion;
+- a `failing step:` line when the test uses `test.step`: the title of the step that failed, then of each failing step inside it, joined by `>`. A test checked over a table of samples names the failing sample here;
 - about 8 lines either side of each stack frame in the test code, such as the spec, a page object, a fixture or a helper. Each frame's line is marked `>`.
 
 Paths are repo paths, with `TEST_ROOT` in front.
@@ -138,7 +139,7 @@ Paths are repo paths, with `TEST_ROOT` in front.
 - A file reported `not found` means the test root or the checkout is wrong; fix that before reading on.
 - `no stack frame in the test code` means the stack points only outside the Playwright config's folder, such as into `node_modules` or a shared folder elsewhere in the repo. Read that test's `.error.stack` in `results.json` and its `error-context.md` instead.
 
-Read more source only where an excerpt doesn't show enough, such as the body of a page-object method or a helper the spec calls. Use `sed -n '<from>,<to>p' repos/tests/<repo path>`. When the message doesn't show the cause, read the rest of that test's result in `results.json`: `.error.snippet`, `[.steps[]?.title]`, `stdout` and `stderr`. Then read its files under `test-results/<folder>/` in the same run's artifact, `evidence/failing/<artifact_prefix>N/`:
+Read more source only where an excerpt doesn't show enough, such as the body of a page-object method or a helper the spec calls. Use `sed -n '<from>,<to>p' repos/tests/<repo path>`. When the message doesn't show the cause, read the rest of that test's result in `results.json`: `.error.snippet`, `stdout` and `stderr`. Then read its files under `test-results/<folder>/` in the same run's artifact, `evidence/failing/<artifact_prefix>N/`:
 
 - `error-context.md`: the error and the test source; for UI tests also the page as an accessibility snapshot at the moment of failure.
 - `trace.zip`: unzip it into a folder of its own for that run, and list its requests with this skill's script. Two runs of the build give a test the same `<folder>` name, so keep the run in the path:

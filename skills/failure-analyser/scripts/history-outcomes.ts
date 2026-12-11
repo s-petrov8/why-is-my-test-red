@@ -33,6 +33,14 @@ export interface ReportResult {
     error?: ReportError;
     errors?: ReportError[];
     attachments?: ReportAttachment[];
+    steps?: ReportStep[];
+}
+
+/** A `test.step` of a result; a step that failed carries an `error`. */
+export interface ReportStep {
+    title?: string;
+    error?: ReportError;
+    steps?: ReportStep[];
 }
 
 export interface ReportTest {
