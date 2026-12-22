@@ -1,6 +1,6 @@
 {
     "name": "why-is-my-test-red",
-    "version": "0.1.1",
+    "version": "0.1.2",
     "private": true,
     "description": "Development tooling for the why-is-my-test-red plugin: the tests and checks for its scripts",
     "scripts": {
