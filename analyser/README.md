@@ -61,7 +61,7 @@ A project runs the analyser in its own CI through three pieces.
 **The evidence.** Each job of the suite uploads its reports, app logs and build record with the `upload-evidence` action, pinned to the same release as the workflow below, after the tests run and whether they passed or not:
 
 ```yaml
-- uses: s-petrov8/why-is-my-test-red/.github/actions/upload-evidence@v0.1.2
+- uses: s-petrov8/why-is-my-test-red/.github/actions/upload-evidence@v0.1.3
   if: ${{ !cancelled() }}
   with:
       app-repo: https://github.com/<owner>/<app repository>
@@ -94,7 +94,7 @@ jobs:
         permissions:
             actions: read
             contents: read
-        uses: s-petrov8/why-is-my-test-red/.github/workflows/analyse.yml@v0.1.2
+        uses: s-petrov8/why-is-my-test-red/.github/workflows/analyse.yml@v0.1.3
         with:
             run_id: ${{ inputs.run_id || format('{0}', github.event.workflow_run.id) }}
             model: ${{ vars.ANALYSER_MODEL }}
@@ -111,13 +111,16 @@ The reusable workflow takes:
 - `model`: the model passed to `claude --model`; empty means `sonnet`.
 - `base_url`: an Anthropic-compatible endpoint; empty means Anthropic's own.
 - `allow_fork_runs`, default `false`: also analyse a run whose head repo isn't the calling repo.
-- the secret `api_key`: the key for the endpoint.
+- the secret `api_key`: the key for the endpoint. Give this or `oauth_token`.
+- the secret `oauth_token`: a Claude subscription token from `claude setup-token`, for Anthropic's own endpoint. When both are set, Claude Code uses the API key.
+
+Opus 5.5 needs Claude Code 2.1.280 or later; the workflow installs 2.1.341.
 
 The project sets the secret `ANTHROPIC_API_KEY` and, optionally, the variables `ANALYSER_MODEL` and `ANALYSER_BASE_URL`.
 
 The workflow analyses a run of the calling repo, through `gh` with the job's own token, so the listener's job grants `actions: read` and `contents: read`. It checks out this plugin at the commit the caller pinned, read from `job.workflow_repository` and `job.workflow_sha`, so a project on `v0.1.0` runs `v0.1.0`'s skill. The answer goes only to the run: `answer.json`, `reasoning.md` and the agent log in the artifact `analysis-<run_id>`, and `reasoning.md` in the job summary. An `answer.json` that fails the schema check fails the job, with the errors in the summary and in `answer-check.txt` in the artifact.
 
-The agent's shell commands run without the API key: the step sets `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB`, which strips credentials from Claude Code's subprocesses and leaves `GH_TOKEN` in place for `gh` and `git`. On Linux it also runs every command in Claude Code's sandbox, so the workflow installs `bubblewrap` and `socat`, starts the agent in its working folder, the only folder the commands can write to, and allows network access only to GitHub's hosts and the blob storage its artifacts and logs come from.
+The agent's shell commands run without the API key or the subscription token: the step sets `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB`, which strips credentials from Claude Code's subprocesses and leaves `GH_TOKEN` in place for `gh` and `git`. On Linux it also runs every command in Claude Code's sandbox, so the workflow installs `bubblewrap` and `socat`, starts the agent in its working folder, the only folder the commands can write to, and allows network access only to GitHub's hosts and the blob storage its artifacts and logs come from.
 
 The analyser reads every repo through the job's token, which reaches only the calling repo. So a private app repo is supported only when it is the calling repo itself; a private app repo elsewhere can't be cloned yet. A public app repo needs no token.
 
