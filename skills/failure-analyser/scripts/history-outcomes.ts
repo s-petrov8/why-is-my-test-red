@@ -45,6 +45,7 @@ export interface ReportStep {
 
 export interface ReportTest {
     status?: string;
+    annotations?: { type?: string }[];
     projectName?: string;
     results?: ReportResult[];
 }

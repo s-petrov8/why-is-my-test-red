@@ -66,7 +66,7 @@ timeout 180 gh run download "$FAILING" -R "$TEST_REPO" -D evidence/failing
 
 Network commands can hang. Run every `gh run download`, `git clone` and `git fetch` under `timeout 180`, as here; if one times out, delete what it left and run it once more. In zsh, a `:` right after `$name` starts a modifier, so `git show $C:src/x.php` breaks: write `${C}:src/x.php`.
 
-Each run of a build is one artifact, `evidence/failing/<artifact_prefix>N/` (the prefix is in the config, step 2), with `json-report/results.json`, `playwright-report/`, `test-results/`, `app-logs/` and the build record, step 2. A run without `json-report/` ran no tests: read its job log with `gh run view "$FAILING" -R "$TEST_REPO" --log-failed` to see which step failed. A run with no artifact at all was cancelled or timed out before the upload: read its conclusion in the `jobs` of `run-failing.json`. A failed build with no failing test failed outside the tests: read `--log-failed`, write `answer.json` with empty `groups` and name the failed step in `reasoning.md`.
+Each run of a build is one artifact, `evidence/failing/<artifact_prefix>N/` (the prefix is in the config, step 2), with `json-report/results.json`, `playwright-report/`, `test-results/`, `app-logs/` and the build record, step 2. A run without `json-report/` ran no tests: read its job log with `gh run view "$FAILING" -R "$TEST_REPO" --log-failed` to see which step failed. A run with no artifact at all was cancelled or timed out before the upload: read its conclusion in the `jobs` of `run-failing.json`. A failed build with no failing test failed outside the tests or stopped before one failed: read `--log-failed`, write `answer.json` with empty `groups` and name the failed step in `reasoning.md`. Step 3's count still applies to every run that has a report.
 
 ### 2. Read which code the failing build ran
 
@@ -121,6 +121,15 @@ echo "exit $?"; TEST_ROOT=$(cat test-root.txt); echo "test root: '${TEST_ROOT}'"
 `TEST_ROOT` is empty for a config at the repo root, else the folder with a trailing `/`. Exit 3 means more than one folder of the repo fits the report and nothing in the evidence tells them apart; the script names the candidates and doesn't guess. Then try each candidate in the git commands below, keep the one whose paths exist at `test_sha`, say in each group's evidence that the test root was ambiguous, and lower the confidence. Shell variables don't outlive one command, so start each later command that uses it with `TEST_ROOT=$(cat test-root.txt)`. The spec's repo path is `${TEST_ROOT}<spec path>`. Use the repo path wherever git or `test_paths` is involved, as in `git log -- "${TEST_ROOT}<spec path>"`, `git show "<sha>:${TEST_ROOT}<spec path>"` or matching a diff's file names, and the id everywhere in `answer.json`.
 
 Every test that failed in any run of the failing build must end up in exactly one group. Note for each one whether it failed in some runs of the build and passed in others.
+
+A run can stop partway, for example at a time limit, and its report then holds tests that never ran. Count them with this skill's script, never by hand:
+
+```bash
+node "${CLAUDE_SKILL_DIR}/scripts/tests-run.ts" \
+    evidence/failing/"$(jq -r .artifact_prefix config.json)"*/json-report/results.json | tee tests-run.txt
+```
+
+It prints how many tests of each run ran, without the ones skipped on purpose, then the `stopped_early` field for `answer.json` and, when a run stopped early, the note for `reasoning.md`. Copy both exactly. The failures recorded before the stop are explained like any others. A test that never ran, or that the stop cut off, is not a failure: leave it out of the groups, and never say or suggest that it passed.
 
 ### 4. Read each failure
 
@@ -291,8 +300,9 @@ Set `flake: true` when a test both passed and failed on the same app and test co
 
 ```json
 {
-    "schema_version": 1,
+    "schema_version": 2,
     "failing_build": <failing run id>,
+    "stopped_early": [],
     "groups": [
         {
             "tests": ["<test id>"],
@@ -318,7 +328,8 @@ Set `flake: true` when a test both passed and failed on the same app and test co
 }
 ```
 
-- `schema_version` is `1`, the version of the schema this answer follows.
+- `schema_version` is `2`, the version of the schema this answer follows.
+- `stopped_early` is the field `tests-run.ts` printed in step 3: one entry for each run in which some test didn't run, `[]` when every run was full. A run with no report has no entry; with no report at all, write `[]`.
 - `failing_build` and `last_passed.run_id` are run ids, as numbers.
 - `commit` is the full app sha for a code change, the test repo sha for a test script problem caused by a test commit, and `null` otherwise, including below `CONFIDENCE_THRESHOLD`.
 - `leaning` is `{ "verdict": "...", "commit": "<full sha or null>" }` below `CONFIDENCE_THRESHOLD`, otherwise `null`.
@@ -338,11 +349,11 @@ node "${CLAUDE_SKILL_DIR}/scripts/check-answer.ts" answer.json \
 
 To fix an error, edit the file and run the checker again.
 
-When no run has a `json-report/`, as for a build that failed outside the tests, leave out `--reports`. The checker checks `answer.json` against the schema, that every failing test of the failing build is in exactly one group, and that no group holds an id the lister didn't print. Each error is one line naming the rule and where it broke; fix them all and run it again. When it passes, it prints one line per group with its number, test count, verdict, short commit and confidence: check there that each `confidence` is consistent with its `verdict` and `leaning`.
+When no run has a `json-report/`, as for a build that failed outside the tests, leave out `--reports`. The checker checks `answer.json` against the schema, that every failing test of the failing build is in exactly one group, that no group holds an id the lister didn't print, and that `stopped_early` matches the reports. Each error is one line naming the rule and where it broke; fix them all and run it again. When it passes, it prints one line per group with its number, test count, verdict, short commit and confidence: check there that each `confidence` is consistent with its `verdict` and `leaning`.
 
 ### 10. Write `reasoning.md`
 
-Next to `answer.json`, write `reasoning.md` for a developer who wants to check the verdicts. Give each group a heading, in the order of `groups`: its number, a few words on the symptom, its verdict and, when set, the short sha of its commit. Under the heading, give one item per candidate cause, each one plain line: what pointed to it, and what ruled it in or out.
+Next to `answer.json`, write `reasoning.md` for a developer who wants to check the verdicts. When a run stopped early, the note `tests-run.ts` printed in step 3 comes first, on a line of its own before the first heading, such as `This build stopped early: 60 of 120 tests ran.` Give each group a heading, in the order of `groups`: its number, a few words on the symptom, its verdict and, when set, the short sha of its commit. Under the heading, give one item per candidate cause, each one plain line: what pointed to it, and what ruled it in or out.
 
 - **Commits**: one item per `>` commit, app or test repo, that touches code the failing tests run through, by the test in step 8. Each compared range then gets one summary line for its other commits, with their counts. When groups share a range, give its summary under the first of them and refer back to it.
 - **Infra**: one item, naming the events found, or saying none were.
@@ -359,8 +370,8 @@ Each item ends with its outcome: `Ruled in.` for the cause behind the group's ve
 - Infra and test data: no restart or database error in the app logs during the test, and no record from another test or run clashes with the request. Ruled out.
 ```
 
-Each group's budget is its heading and at most 4 item lines under it. Every non-blank line under a heading counts; blank lines don't. Before the first heading, the file holds at most a `# ` title line and one intro line, such as the run where every test last passed. Name each source in a few words and leave the quotes to the `evidence` in `answer.json`. When a group's items don't fit, fold them in this order: its infra and test data items into one line; a reference to a range summary given under an earlier group into that same line, as in `Range, infra and test data: see group 1; ...`; then the commits on the path that are ruled out, beyond the ones that fit, into the range summary line, each by its short sha. With no groups, write at most 4 lines that name the failed step, and no heading.
+Each group's budget is its heading and at most 4 item lines under it. Every non-blank line under a heading counts; blank lines don't. Before the first heading, the file holds at most a `# ` title line, the note on an early stop and one intro line, such as the run where every test last passed. Name each source in a few words and leave the quotes to the `evidence` in `answer.json`. When a group's items don't fit, fold them in this order: its infra and test data items into one line; a reference to a range summary given under an earlier group into that same line, as in `Range, infra and test data: see group 1; ...`; then the commits on the path that are ruled out, beyond the ones that fit, into the range summary line, each by its short sha. With no groups, write at most 4 lines that name the failed step, besides the title and the note, and no heading.
 
-Write and check it in one command too: `cat > reasoning.md <<'EOF'`, then the checker command of step 9 with `--reasoning reasoning.md` added. It also names each group whose heading is out of the order of `groups` or lacks the group's verdict and short commit, each group over its budget, and a heading count that doesn't match `groups`. Check yourself that each `Ruled in.` item matches its group's `verdict` and `commit`, and each `Leaning, not ruled in:` item its group's `leaning`.
+Write and check it in one command too: `cat > reasoning.md <<'EOF'`, then the checker command of step 9 with `--reasoning reasoning.md` added. It also says when the note on an early stop is missing or not needed, and names each group whose heading is out of the order of `groups` or lacks the group's verdict and short commit, each group over its budget, and a heading count that doesn't match `groups`. Check yourself that each `Ruled in.` item matches its group's `verdict` and `commit`, and each `Leaning, not ruled in:` item its group's `leaning`.
 
 End with a short summary in chat: one line per group with its verdict, its confidence, its commit and the strongest piece of evidence.

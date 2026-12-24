@@ -153,8 +153,9 @@ void describe('the answer schema', () => {
         };
         assert.deepEqual(
             validate(answerSchema, {
-                schema_version: 1,
+                schema_version: 2,
                 failing_build: 2,
+                stopped_early: [{ run: 1, tests_ran: 0, tests_total: 5 }],
                 groups: [group],
             }),
             []
