@@ -1,8 +1,9 @@
 /**
  * Checks an analyser answer against the answer.json contract,
  * schema/answer.schema.json. With the failing build's reports it also checks
- * that every failing test is in exactly one group, and with reasoning.md that
- * the file has one heading per group and fits its line budget. On success it
+ * that every failing test is in exactly one group and that `stopped_early`
+ * holds the runs that stopped early, and with reasoning.md that the file has
+ * one heading per group, fits its line budget and notes a stop. On success it
  * prints one line per group: number, test count, verdict, short commit and
  * confidence.
  *
@@ -13,6 +14,14 @@ import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { compileSchema } from './json-schema.ts';
 import { failingTestIds, parseReport } from './failing-tests.ts';
+import {
+    countTests,
+    runNumber,
+    STOPPED_NOTE_START,
+    stoppedRuns,
+    type StoppedRun,
+    type TestCount,
+} from './tests-run.ts';
 
 /** The answer.json contract, from the plugin root, which is the repo root. */
 export const ANSWER_SCHEMA_FILE = 'schema/answer.schema.json';
@@ -24,7 +33,7 @@ export const ANSWER_SCHEMA_URL = new URL(
 );
 
 /** The contract version this checker validates, the schema's `schema_version`. */
-export const ANSWER_SCHEMA_VERSION = 1;
+export const ANSWER_SCHEMA_VERSION = 2;
 
 /** The most lines reasoning.md may give its introduction, besides a `# ` title. */
 export const INTRO_LINES = 1;
@@ -159,6 +168,62 @@ export function coverageErrors(answer: unknown, failing: string[]): string[] {
     return errors;
 }
 
+/** Reads the well-formed entries of a parsed answer's `stopped_early`. */
+function stoppedViews(answer: unknown): StoppedRun[] {
+    if (!isRecord(answer) || !Array.isArray(answer.stopped_early)) return [];
+    return answer.stopped_early.filter(
+        (entry: unknown): entry is StoppedRun =>
+            isRecord(entry) &&
+            typeof entry.run === 'number' &&
+            typeof entry.tests_ran === 'number' &&
+            typeof entry.tests_total === 'number'
+    );
+}
+
+/**
+ * Lists where `stopped_early` differs from what the reports show.
+ * @param answer - the parsed answer.json
+ * @param counts - the test counts of each run that has a report
+ * @returns one message per missing, wrong, repeated or unfounded entry
+ */
+export function stoppedErrors(
+    answer: unknown,
+    counts: Map<number, TestCount>
+): string[] {
+    const errors: string[] = [];
+    const expected = new Map(stoppedRuns(counts).map((e) => [e.run, e]));
+    const seen = new Set<number>();
+    stoppedViews(answer).forEach((entry, i) => {
+        const name = `stopped early: stopped_early[${i}]`;
+        const report = expected.get(entry.run);
+        if (seen.has(entry.run)) {
+            errors.push(
+                `${name} names run ${entry.run} again; keep one entry per run.`
+            );
+        } else if (!report) {
+            errors.push(
+                `${name} names run ${entry.run}, which no report shows as stopped early.`
+            );
+        } else if (
+            entry.tests_ran !== report.tests_ran ||
+            entry.tests_total !== report.tests_total
+        ) {
+            errors.push(
+                `${name} says run ${entry.run} ran ${entry.tests_ran} of ${entry.tests_total} tests; its report says ${report.tests_ran} of ${report.tests_total}.`
+            );
+        }
+        seen.add(entry.run);
+    });
+    for (const { run, tests_ran, tests_total } of expected.values()) {
+        if (!seen.has(run)) {
+            errors.push(
+                `stopped early: run ${run} ran ${tests_ran} of ${tests_total} tests, but stopped_early has no entry for it.`
+            );
+        }
+    }
+    return errors;
+}
+
 const HEADING = /^## /;
 const TITLE = /^# /;
 const SHORT_SHA = /\b[0-9a-f]{7,40}\b/g;
@@ -169,12 +234,12 @@ interface Section {
 }
 
 /**
- * Lists how reasoning.md breaks its layout: an optional `# ` title and at most
- * one intro line, then one `## ` heading per group, numbered from 1 in the order of `groups`, naming the
+ * Lists how reasoning.md breaks its layout: an optional `# ` title, a note when
+ * the build stopped early and at most one intro line, then one `## ` heading per group, numbered from 1 in the order of `groups`, naming the
  * group's verdict and the short sha of its commit when it has one, each
  * followed by at most ITEM_LINES_PER_GROUP item lines. Blank lines don't
  * count. With no groups, the file holds at most ITEM_LINES_PER_GROUP lines
- * besides the title.
+ * besides the title and the note.
  * @param reasoning - the text of reasoning.md
  * @param answer - the parsed answer.json
  * @returns one message per broken rule
@@ -188,6 +253,15 @@ export function reasoningErrors(reasoning: string, answer: unknown): string[] {
     if (lines.length > 0 && TITLE.test(lines[0].line)) lines.shift();
 
     const errors: string[] = [];
+    const firstHeading = lines.findIndex(({ line }) => HEADING.test(line));
+    const note = lines.findIndex(
+        ({ line }, i) =>
+            line.startsWith(STOPPED_NOTE_START) &&
+            (firstHeading === -1 || i < firstHeading)
+    );
+    const noteText = note === -1 ? '' : lines.splice(note, 1)[0].line;
+    errors.push(...noteErrors(noteText, stoppedViews(answer)));
+
     if (groups.length === 0) {
         if (lines.some(({ line }) => HEADING.test(line))) {
             errors.push(
@@ -196,7 +270,7 @@ export function reasoningErrors(reasoning: string, answer: unknown): string[] {
         }
         if (lines.length > ITEM_LINES_PER_GROUP) {
             errors.push(
-                `reasoning budget: with no groups, the file holds at most ${ITEM_LINES_PER_GROUP} lines besides the title; it has ${lines.length}.`
+                `reasoning budget: with no groups, the file holds at most ${ITEM_LINES_PER_GROUP} lines besides the title and the note on an early stop; it has ${lines.length}.`
             );
         }
         return errors;
@@ -239,6 +313,24 @@ export function reasoningErrors(reasoning: string, answer: unknown): string[] {
         }
     });
     return errors;
+}
+
+/** Lists what the note about an early stop lacks, or that it isn't needed. */
+function noteErrors(note: string, stopped: StoppedRun[]): string[] {
+    if (stopped.length === 0) {
+        return note
+            ? [
+                  'reasoning note: the file says the build stopped early, but stopped_early is empty.',
+              ]
+            : [];
+    }
+    return stopped
+        .map(({ tests_ran, tests_total }) => `${tests_ran} of ${tests_total}`)
+        .filter((numbers) => !new RegExp(`\\b${numbers}\\b`).test(note))
+        .map(
+            (numbers) =>
+                `reasoning note: no line before the first "## " heading starts with "${STOPPED_NOTE_START}" and gives "${numbers}".`
+        );
 }
 
 function headingNumber(heading: string): number | undefined {
@@ -360,10 +452,13 @@ function main(argv: string[]): number {
     }
 
     const failing = new Set<string>();
-    for (const file of args.reports) {
+    const counts = new Map<number, TestCount>();
+    for (const [i, file] of args.reports.entries()) {
         try {
-            const report = parseReport(JSON.parse(readFileSync(file, 'utf8')));
+            const raw: unknown = JSON.parse(readFileSync(file, 'utf8'));
+            const report = parseReport(raw);
             for (const id of failingTestIds(report)) failing.add(id);
+            counts.set(runNumber(file, i), countTests(raw));
             if ((report.errors?.length ?? 0) > 0) {
                 process.stderr.write(
                     `warning: ${file} has ${report.errors?.length} error(s) outside any test, such as a spec that failed to load\n`
@@ -395,7 +490,10 @@ function main(argv: string[]): number {
     const schemaErrors = answerErrors(answer);
     const ruleErrors = [
         ...(args.reports.length > 0
-            ? coverageErrors(answer, [...failing])
+            ? [
+                  ...coverageErrors(answer, [...failing]),
+                  ...stoppedErrors(answer, counts),
+              ]
             : []),
         ...(reasoning === undefined ? [] : reasoningErrors(reasoning, answer)),
     ];
@@ -416,6 +514,10 @@ function main(argv: string[]): number {
         lines.push(
             `Each of the ${failing.size} failing tests of ${args.reports.length} report(s) is in exactly one group.`
         );
+        const stopped = stoppedRuns(counts).length;
+        if (stopped > 0) {
+            lines.push(`${stopped} of ${counts.size} run(s) stopped early.`);
+        }
     }
     if (args.reasoning) {
         lines.push(

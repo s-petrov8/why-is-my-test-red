@@ -4,16 +4,21 @@
     "title": "Failure analyser answer",
     "description": "answer.json: why the tests of one CI build failed, as groups of tests that failed for one cause, each with a verdict, a confidence and evidence. Each failing test of the build is in exactly one group. The confidence rule (below 0.7 the verdict is undetermined, at or above it leaning is null) is a rule of the analyser, not checked by this schema.",
     "type": "object",
-    "required": ["schema_version", "failing_build", "groups"],
+    "required": ["schema_version", "failing_build", "stopped_early", "groups"],
     "additionalProperties": false,
     "properties": {
         "schema_version": {
             "description": "The version of this contract the answer follows. It goes up only when a change refuses an answer the previous version accepted.",
-            "const": 1
+            "const": 2
         },
         "failing_build": {
             "description": "The run id of the build explained.",
             "$ref": "#/$defs/runId"
+        },
+        "stopped_early": {
+            "description": "One entry for each run of the build in which at least one test didn't run, as skills/failure-analyser/scripts/tests-run.ts prints them. Empty when every run was full. A run with no test report has no entry.",
+            "type": "array",
+            "items": { "$ref": "#/$defs/stoppedRun" }
         },
         "groups": {
             "description": "One group per cause. Empty when the build failed outside the tests.",
@@ -25,6 +30,21 @@
         "runId": {
             "type": "integer",
             "minimum": 1
+        },
+        "stoppedRun": {
+            "description": "How far a run got. Tests skipped on purpose are in neither number.",
+            "type": "object",
+            "required": ["run", "tests_ran", "tests_total"],
+            "additionalProperties": false,
+            "properties": {
+                "run": {
+                    "description": "The run number that ends the run's artifact name.",
+                    "type": "integer",
+                    "minimum": 1
+                },
+                "tests_ran": { "type": "integer", "minimum": 0 },
+                "tests_total": { "type": "integer", "minimum": 1 }
+            }
         },
         "sha": {
             "description": "A full 40-character commit sha.",

@@ -1,7 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -36,9 +36,23 @@ const group = {
     evidence: ['x'],
 };
 
-function answerOf(...groups: unknown[]): unknown {
-    return { schema_version: 1, failing_build: 1001, groups };
+function answerOf(...groups: unknown[]): Record<string, unknown> {
+    return {
+        schema_version: 2,
+        failing_build: 1001,
+        stopped_early: [],
+        groups,
+    };
 }
+
+function stoppedReport(name: string): string {
+    return path.join(here, 'fixtures', 'tests-run', `${name}.json`);
+}
+// The failing test of every tests-run report but failed-setup, which has SIGN_IN.
+const PAST_DATE = 'tests/leave.spec.ts > leave > should refuse a past date';
+const SIGN_IN = 'tests/auth.setup.ts > should sign in';
+const STOPPED = { run: 1, tests_ran: 3, tests_total: 5 };
+const NOTE = 'This build stopped early: 3 of 5 tests ran.';
 
 /** An answer for the two fixture runs: a code change and an infra problem. */
 const covered = answerOf(
@@ -102,18 +116,22 @@ void describe('check-answer command line', () => {
     });
 
     void it('refuses an answer without schema_version or with another', () => {
-        const missing = check({ failing_build: 1001, groups: [group] });
+        const missing = check({
+            failing_build: 1001,
+            stopped_early: [],
+            groups: [group],
+        });
         assert.equal(missing.status, 1);
         assert.match(missing.output, /- schema_version is missing\./);
         const other = check({
-            schema_version: 2,
+            schema_version: 1,
             failing_build: 1001,
             groups: [group],
         });
         assert.equal(other.status, 1);
         assert.match(
             other.output,
-            /- schema_version is 2; this checker validates version 1\./
+            /- schema_version is 1; this checker validates version 2\./
         );
     });
 
@@ -414,8 +432,155 @@ void describe('check-answer --reasoning', () => {
         );
         assert.deepEqual(reasoningErrors(goodReasoning, empty), [
             'reasoning headings: the answer has no groups, so the file has no "## " heading.',
-            'reasoning budget: with no groups, the file holds at most 4 lines besides the title; it has 6.',
+            'reasoning budget: with no groups, the file holds at most 4 lines besides the title and the note on an early stop; it has 6.',
         ]);
+    });
+});
+
+void describe('check-answer on a build that stopped early', () => {
+    const heading = '## 1. Past date accepted: code change, `0123456`';
+
+    function stoppedAnswer(stopped: unknown[], test = PAST_DATE): unknown {
+        return {
+            ...answerOf({ ...group, tests: [test] }),
+            stopped_early: stopped,
+        };
+    }
+
+    void it('accepts the numbers of each kind of stop', () => {
+        const stops: [string, string, number, number][] = [
+            ['time-limit', PAST_DATE, 3, 5],
+            ['interrupt', PAST_DATE, 3, 5],
+            ['max-failures', PAST_DATE, 2, 6],
+            ['failed-setup', SIGN_IN, 1, 7],
+        ];
+        for (const [name, test, ran, total] of stops) {
+            const entry = { run: 1, tests_ran: ran, tests_total: total };
+            const run = check(stoppedAnswer([entry], test), {
+                reports: [stoppedReport(name)],
+            });
+            assert.equal(run.status, 0, `${name}: ${run.output}`);
+            assert.match(run.stdout, /\n1 of 1 run\(s\) stopped early\.\n/);
+        }
+    });
+
+    void it('accepts a full run with tests skipped on purpose', () => {
+        const run = check(stoppedAnswer([]), {
+            reports: [stoppedReport('full')],
+        });
+        assert.equal(run.status, 0, run.output);
+        assert.doesNotMatch(run.stdout, /stopped early/);
+    });
+
+    void it('accepts a stopped build with no failing test', () => {
+        const report = JSON.parse(
+            readFileSync(stoppedReport('interrupt'), 'utf8').replace(
+                '"unexpected"',
+                '"expected"'
+            )
+        );
+        const root = mkdtempSync(path.join(tmpdir(), 'stopped-'));
+        const file = path.join(root, 'results.json');
+        writeFileSync(file, JSON.stringify(report));
+        const run = check(
+            { ...answerOf(), stopped_early: [STOPPED] },
+            { reports: [file], reasoning: `${NOTE}\n` }
+        );
+        rmSync(root, { recursive: true, force: true });
+        assert.equal(run.status, 0, run.output);
+    });
+
+    void it('refuses an answer that leaves the stop out', () => {
+        const run = check(stoppedAnswer([]), {
+            reports: [stoppedReport('time-limit')],
+        });
+        assert.equal(run.status, 1);
+        assert.ok(
+            run.output.includes(
+                '- stopped early: run 1 ran 3 of 5 tests, but stopped_early has no entry for it.'
+            ),
+            run.output
+        );
+    });
+
+    void it('refuses wrong numbers, a full run and a run listed twice', () => {
+        const cases: [unknown[], string, string][] = [
+            [
+                [{ ...STOPPED, tests_ran: 4 }],
+                'time-limit',
+                'stopped_early[0] says run 1 ran 4 of 5 tests; its report says 3 of 5.',
+            ],
+            [
+                [STOPPED],
+                'full',
+                'stopped_early[0] names run 1, which no report shows as stopped early.',
+            ],
+            [
+                [STOPPED, STOPPED],
+                'time-limit',
+                'stopped_early[1] names run 1 again; keep one entry per run.',
+            ],
+        ];
+        for (const [entries, report, message] of cases) {
+            const run = check(stoppedAnswer(entries), {
+                reports: [stoppedReport(report)],
+            });
+            assert.equal(run.status, 1);
+            assert.ok(
+                run.output.includes(`- stopped early: ${message}`),
+                run.output
+            );
+        }
+    });
+
+    void it('refuses an answer without the field', () => {
+        const answer = answerOf(group);
+        delete answer.stopped_early;
+        const run = check(answer);
+        assert.equal(run.status, 1);
+        assert.match(run.output, /- stopped_early is missing\./);
+    });
+
+    void it('needs the note before the first heading, beside the intro line', () => {
+        const stopped = stoppedAnswer([STOPPED]);
+        const intro = 'All tests passed in run 1000.';
+        assert.deepEqual(
+            reasoningErrors(
+                `# Title\n\n${NOTE}\n${intro}\n\n${heading}\n`,
+                stopped
+            ),
+            []
+        );
+        const missing = [
+            'reasoning note: no line before the first "## " heading starts with "This build stopped early:" and gives "3 of 5".',
+        ];
+        for (const text of [
+            `${heading}\n`,
+            `${heading}\n- ${NOTE}\n`,
+            `${NOTE.replace('3 of 5', '13 of 50')}\n${heading}\n`,
+        ]) {
+            assert.deepEqual(
+                reasoningErrors(text, stopped).slice(0, 1),
+                missing
+            );
+        }
+    });
+
+    void it('refuses the note for a full build', () => {
+        assert.deepEqual(
+            reasoningErrors(`${NOTE}\n${heading}\n`, stoppedAnswer([])),
+            [
+                'reasoning note: the file says the build stopped early, but stopped_early is empty.',
+            ]
+        );
+    });
+
+    void it('takes the note on top of the four lines of a build with no groups', () => {
+        const none = { ...answerOf(), stopped_early: [STOPPED] };
+        assert.deepEqual(
+            reasoningErrors(`${NOTE}\none\ntwo\nthree\nfour\n`, none),
+            []
+        );
     });
 });
 

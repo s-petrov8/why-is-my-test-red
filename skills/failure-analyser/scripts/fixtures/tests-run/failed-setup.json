@@ -1,0 +1,145 @@
+{
+    "config": {
+        "rootDir": "/home/runner/work/app/app/tests",
+        "configFile": "/home/runner/work/app/app/playwright.config.ts"
+    },
+    "suites": [
+        {
+            "title": "auth.setup.ts",
+            "specs": [
+                {
+                    "title": "should sign in",
+                    "file": "auth.setup.ts",
+                    "tests": [
+                        {
+                            "annotations": [],
+                            "projectName": "setup",
+                            "results": [
+                                {
+                                    "status": "failed"
+                                }
+                            ],
+                            "status": "unexpected"
+                        }
+                    ]
+                }
+            ]
+        },
+        {
+            "title": "leave.spec.ts",
+            "specs": [],
+            "suites": [
+                {
+                    "title": "leave",
+                    "specs": [
+                        {
+                            "title": "should list the leave types",
+                            "file": "leave.spec.ts",
+                            "tests": [
+                                {
+                                    "annotations": [],
+                                    "projectName": "main",
+                                    "results": [],
+                                    "status": "skipped"
+                                }
+                            ]
+                        },
+                        {
+                            "title": "should refuse a past date",
+                            "file": "leave.spec.ts",
+                            "tests": [
+                                {
+                                    "annotations": [],
+                                    "projectName": "main",
+                                    "results": [],
+                                    "status": "skipped"
+                                }
+                            ]
+                        },
+                        {
+                            "title": "should export the report",
+                            "file": "leave.spec.ts",
+                            "tests": [
+                                {
+                                    "annotations": [
+                                        {
+                                            "type": "skip"
+                                        }
+                                    ],
+                                    "projectName": "main",
+                                    "results": [],
+                                    "status": "skipped"
+                                }
+                            ]
+                        },
+                        {
+                            "title": "should carry leave over in January",
+                            "file": "leave.spec.ts",
+                            "tests": [
+                                {
+                                    "annotations": [],
+                                    "projectName": "main",
+                                    "results": [],
+                                    "status": "skipped"
+                                }
+                            ]
+                        },
+                        {
+                            "title": "should approve a request",
+                            "file": "leave.spec.ts",
+                            "tests": [
+                                {
+                                    "annotations": [],
+                                    "projectName": "main",
+                                    "results": [],
+                                    "status": "skipped"
+                                }
+                            ]
+                        },
+                        {
+                            "title": "should cancel a request",
+                            "file": "leave.spec.ts",
+                            "tests": [
+                                {
+                                    "annotations": [],
+                                    "projectName": "main",
+                                    "results": [],
+                                    "status": "skipped"
+                                }
+                            ]
+                        },
+                        {
+                            "title": "should comment on a request",
+                            "file": "leave.spec.ts",
+                            "tests": [
+                                {
+                                    "annotations": [],
+                                    "projectName": "main",
+                                    "results": [],
+                                    "status": "skipped"
+                                }
+                            ]
+                        },
+                        {
+                            "title": "should print a request",
+                            "file": "leave.spec.ts",
+                            "tests": [
+                                {
+                                    "annotations": [
+                                        {
+                                            "type": "fixme"
+                                        }
+                                    ],
+                                    "projectName": "main",
+                                    "results": [],
+                                    "status": "skipped"
+                                }
+                            ]
+                        }
+                    ]
+                }
+            ]
+        }
+    ],
+    "errors": []
+}
