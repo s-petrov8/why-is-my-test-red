@@ -24,6 +24,16 @@ claude -p --plugin-dir <checkout> --agent why-is-my-test-red:failure-analyser --
 
 In CI, a project calls `.github/workflows/analyse.yml` from a listener workflow, pinned to a release. `analyser/README.md` has the setup.
 
+## Known limits
+
+These cases are not tested, or hardly. Double-check the answer when one of them applies:
+
+- **A lucky failure:** a test that failed by chance in an earlier build, before a commit really broke it. The analyser may name the wrong first failing build.
+- **An old cause:** a cause more than three builds back, a last pass near the limit of 30 builds, or earlier builds whose CI files are deleted.
+- **Many commits:** more than 32 commits since the last pass. One build with 42 was explained correctly; hundreds were never tried. A group that names one of more than 32 commits has a confidence of at most 0.85 and says why.
+- **Sonnet:** the default model, in CI on the current rules and on causes several builds back. The builds checked in CI with the current rules ran on Opus 5.5, which the `model` input selects.
+- **A crashed build:** the tests that ran are counted for any kind of stop, but the only stopped build explained from start to finish hit a time limit.
+
 ## Develop
 
 Needs Node 22.18 or later.
