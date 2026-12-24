@@ -62,7 +62,7 @@ A project runs the analyser in its own CI through three pieces.
 **The evidence.** Each job of the suite uploads its reports, app logs and build record with the `upload-evidence` action, pinned to the same release as the workflow below, after the tests run and whether they passed or not:
 
 ```yaml
-- uses: s-petrov8/why-is-my-test-red/.github/actions/upload-evidence@v0.1.3
+- uses: s-petrov8/why-is-my-test-red/.github/actions/upload-evidence@v0.2.0
   if: ${{ !cancelled() }}
   with:
       app-repo: https://github.com/<owner>/<app repository>
@@ -95,7 +95,7 @@ jobs:
         permissions:
             actions: read
             contents: read
-        uses: s-petrov8/why-is-my-test-red/.github/workflows/analyse.yml@v0.1.3
+        uses: s-petrov8/why-is-my-test-red/.github/workflows/analyse.yml@v0.2.0
         with:
             run_id: ${{ inputs.run_id || format('{0}', github.event.workflow_run.id) }}
             model: ${{ vars.ANALYSER_MODEL }}
@@ -119,7 +119,7 @@ Opus 5.5 needs Claude Code 2.1.280 or later; the workflow installs 2.1.341.
 
 The project sets the secret `ANTHROPIC_API_KEY` and, optionally, the variables `ANALYSER_MODEL` and `ANALYSER_BASE_URL`.
 
-The workflow analyses a run of the calling repo, through `gh` with the job's own token, so the listener's job grants `actions: read` and `contents: read`. It checks out this plugin at the commit the caller pinned, read from `job.workflow_repository` and `job.workflow_sha`, so a project on `v0.1.0` runs `v0.1.0`'s skill. The answer goes only to the run: `answer.json`, `reasoning.md` and the agent log in the artifact `analysis-<run_id>`, and `reasoning.md` in the job summary. The workflow runs `check-answer.ts` on the answer with the failing build's reports and `reasoning.md`, when they exist. An answer that breaks a rule fails the job, with the errors in the summary and in `answer-check.txt` in the artifact.
+The workflow analyses a run of the calling repo, through `gh` with the job's own token, so the listener's job grants `actions: read` and `contents: read`. It checks out this plugin at the commit the caller pinned, read from `job.workflow_repository` and `job.workflow_sha`, so a project on `v0.2.0` runs `v0.2.0`'s skill. The answer goes only to the run: `answer.json`, `reasoning.md` and the agent log in the artifact `analysis-<run_id>`, and `reasoning.md` in the job summary. The workflow runs `check-answer.ts` on the answer with the failing build's reports and `reasoning.md`, when they exist. An answer that breaks a rule fails the job, with the errors in the summary and in `answer-check.txt` in the artifact.
 
 The agent's shell commands run without the API key or the subscription token: the step sets `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB`, which strips credentials from Claude Code's subprocesses and leaves `GH_TOKEN` in place for `gh` and `git`. On Linux it also runs every command in Claude Code's sandbox, so the workflow installs `bubblewrap` and `socat`, starts the agent in its working folder, the only folder the commands can write to, and allows network access only to GitHub's hosts and the blob storage its artifacts and logs come from.
 
@@ -183,7 +183,7 @@ git ls-tree -r -z --name-only HEAD | node skills/failure-analyser/scripts/test-r
 
 One JSON file per failing build, `answer.json` in the analyser's working folder. Its contract is the JSON Schema (draft 2020-12) at `schema/answer.schema.json`: the skill writes to it, and the evaluation's scorer validates every answer against it. Two things version it:
 
-- `$id` is the schema's raw URL on the first release that shipped this exact contract, `https://raw.githubusercontent.com/s-petrov8/why-is-my-test-red/v0.1.0/schema/answer.schema.json`. A later release that leaves the schema unchanged keeps that `$id`; a release that changes it moves `$id` to its own tag in the same commit. The URL resolves once `v0.1.0` is tagged. The scorer in the evaluation repo keeps a copy of the file pinned to a release; an answer without `schema_version` counts as version 1.
+- `$id` is the schema's raw URL on the first release that shipped this exact contract, `https://raw.githubusercontent.com/s-petrov8/why-is-my-test-red/v0.2.0/schema/answer.schema.json`. A later release that leaves the schema unchanged keeps that `$id`; a release that changes it moves `$id` to its own tag in the same commit. The URL resolves once `v0.2.0` is tagged. The scorer in the evaluation repo keeps a copy of the file pinned to a release; an answer without `schema_version` counts as version 1.
 - `schema_version`, a required field of every answer, is the contract's own version, `2`. It goes up only when a change refuses an answer the previous version accepted; a new optional field keeps it. A checker for one version refuses an answer of another with one clear message.
 
 ```bash
