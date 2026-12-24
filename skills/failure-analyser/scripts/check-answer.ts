@@ -3,7 +3,8 @@
  * schema/answer.schema.json. With the failing build's reports it also checks
  * that every failing test is in exactly one group and that `stopped_early`
  * holds the runs that stopped early, and with reasoning.md that the file has
- * one heading per group, fits its line budget and notes a stop. On success it
+ * one heading and history line per group, fits its line budget and notes a
+ * stop. It always checks that each group's builds are in order. On success it
  * prints one line per group: number, test count, verdict, short commit and
  * confidence.
  *
@@ -93,6 +94,9 @@ interface GroupView {
     commit?: string;
     confidence?: number;
     leaning?: { verdict?: string; commit?: string };
+    /** The run ids of the group's builds. */
+    lastPassed?: number;
+    firstFailing?: number;
 }
 
 /**
@@ -120,8 +124,16 @@ function groupViews(answer: unknown): GroupView[] {
                     ? group.confidence
                     : undefined,
             leaning,
+            lastPassed: runId(group.last_passed),
+            firstFailing: runId(group.first_failing),
         };
     });
+}
+
+function runId(build: unknown): number | undefined {
+    return isRecord(build) && typeof build.run_id === 'number'
+        ? build.run_id
+        : undefined;
 }
 
 function text(value: unknown): string | undefined {
@@ -166,6 +178,45 @@ export function coverageErrors(answer: unknown, failing: string[]): string[] {
         }
     });
     return errors;
+}
+
+/**
+ * Lists the groups whose first failing build doesn't fit their last passed
+ * one: only one of the two is set, or the first failing build isn't after the
+ * last pass and at or before the failing build. Run ids grow with time.
+ * @param answer - the parsed answer.json
+ * @returns one message per broken rule
+ */
+export function historyErrors(answer: unknown): string[] {
+    const failing =
+        isRecord(answer) && typeof answer.failing_build === 'number'
+            ? answer.failing_build
+            : Infinity;
+    return groupViews(answer).flatMap(({ lastPassed, firstFailing }, i) => {
+        const name = `history: ${groupName(i)}`;
+        if (lastPassed === undefined && firstFailing === undefined) return [];
+        if (firstFailing === undefined) {
+            return [
+                `${name} has a last_passed but no first_failing; when no earlier build failed for its cause, it is the failing build.`,
+            ];
+        }
+        if (lastPassed === undefined) {
+            return [
+                `${name} has a first_failing but no last_passed; with no pass found, both are null.`,
+            ];
+        }
+        if (firstFailing <= lastPassed) {
+            return [
+                `${name} has first_failing ${firstFailing}, which isn't newer than last_passed ${lastPassed}.`,
+            ];
+        }
+        if (firstFailing > failing) {
+            return [
+                `${name} has first_failing ${firstFailing}, which is newer than the failing build ${failing}.`,
+            ];
+        }
+        return [];
+    });
 }
 
 /** Reads the well-formed entries of a parsed answer's `stopped_early`. */
@@ -227,17 +278,23 @@ export function stoppedErrors(
 const HEADING = /^## /;
 const TITLE = /^# /;
 const SHORT_SHA = /\b[0-9a-f]{7,40}\b/g;
+/** How a group's history line starts, with a last pass and without one. */
+const LAST_PASSED = 'Last passed:';
+const NO_PASS = 'No pass found:';
 
 interface Section {
     heading: string;
+    /** The group's history line, when it is the first line under the heading. */
+    history?: string;
     items: number;
 }
 
 /**
  * Lists how reasoning.md breaks its layout: an optional `# ` title, a note when
- * the build stopped early and at most one intro line, then one `## ` heading per group, numbered from 1 in the order of `groups`, naming the
- * group's verdict and the short sha of its commit when it has one, each
- * followed by at most ITEM_LINES_PER_GROUP item lines. Blank lines don't
+ * the build stopped early and at most one intro line, then one `## ` heading
+ * per group, numbered from 1 in the order of `groups`, naming the group's
+ * verdict and the short sha of its commit when it has one, each followed by the
+ * group's history line and at most ITEM_LINES_PER_GROUP item lines. Blank lines don't
  * count. With no groups, the file holds at most ITEM_LINES_PER_GROUP lines
  * besides the title and the note.
  * @param reasoning - the text of reasoning.md
@@ -282,7 +339,14 @@ export function reasoningErrors(reasoning: string, answer: unknown): string[] {
         if (HEADING.test(line)) {
             sections.push({ heading: line, items: 0 });
         } else if (sections.length > 0) {
-            sections[sections.length - 1].items += 1;
+            const section = sections[sections.length - 1];
+            const isHistory =
+                line.startsWith(LAST_PASSED) || line.startsWith(NO_PASS);
+            if (isHistory && !section.history && section.items === 0) {
+                section.history = line.trim();
+            } else {
+                section.items += 1;
+            }
         } else if (++introLines > INTRO_LINES) {
             errors.push(
                 `reasoning layout: line ${number} is one line too many before the first "## " heading, where only a "# " title and ${INTRO_LINES} intro line may come.`
@@ -298,6 +362,7 @@ export function reasoningErrors(reasoning: string, answer: unknown): string[] {
     } else {
         sections.forEach((section, i) => {
             errors.push(...headingErrors(section.heading, groups[i], i));
+            errors.push(...historyLineErrors(section.history, groups[i], i));
         });
     }
 
@@ -331,6 +396,27 @@ function noteErrors(note: string, stopped: StoppedRun[]): string[] {
             (numbers) =>
                 `reasoning note: no line before the first "## " heading starts with "${STOPPED_NOTE_START}" and gives "${numbers}".`
         );
+}
+
+/** Lists how a group's history line differs from the builds of the group. */
+function historyLineErrors(
+    line: string | undefined,
+    { lastPassed, firstFailing }: GroupView,
+    index: number
+): string[] {
+    const where = `reasoning history: the first line under ${groupName(index)}'s heading`;
+    if (lastPassed === undefined) {
+        const reason = line?.startsWith(NO_PASS)
+            ? line.slice(NO_PASS.length).trim()
+            : '';
+        return reason
+            ? []
+            : [`${where} doesn't start with "${NO_PASS}" and the reason.`];
+    }
+    // historyErrors names a missing first failing build.
+    if (firstFailing === undefined) return [];
+    const wanted = `${LAST_PASSED} build ${lastPassed}. First failed: build ${firstFailing}.`;
+    return line === wanted ? [] : [`${where} isn't "${wanted}"`];
 }
 
 function headingNumber(heading: string): number | undefined {
@@ -489,6 +575,7 @@ function main(argv: string[]): number {
 
     const schemaErrors = answerErrors(answer);
     const ruleErrors = [
+        ...historyErrors(answer),
         ...(args.reports.length > 0
             ? [
                   ...coverageErrors(answer, [...failing]),
@@ -521,7 +608,7 @@ function main(argv: string[]): number {
     }
     if (args.reasoning) {
         lines.push(
-            `${args.reasoning} has one heading per group, each with at most ${ITEM_LINES_PER_GROUP} item lines.`
+            `${args.reasoning} has one heading per group, each with its history line and at most ${ITEM_LINES_PER_GROUP} item lines.`
         );
     }
     process.stdout.write(`${lines.join('\n')}\n${groupTable(answer)}\n`);

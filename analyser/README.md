@@ -190,7 +190,7 @@ One JSON file per failing build, `answer.json` in the analyser's working folder.
 node skills/failure-analyser/scripts/check-answer.ts answer.json
 ```
 
-prints that the answer matches and one line per group, or exits 1 with one line per broken rule, each naming where in the answer it broke. `json-schema.ts` supports only the keywords the schema uses. It walks the whole schema once, when `check-answer.ts` loads, and refuses any other keyword anywhere in it, so no rule is skipped for an answer that happens not to reach it.
+checks the answer against the schema and that each group's `first_failing` fits its `last_passed`: both set or both `null`, newer than `last_passed`, and not newer than the failing build. It prints that the answer matches and one line per group, or exits 1 with one line per broken rule, each naming where in the answer it broke. `json-schema.ts` supports only the keywords the schema uses. It walks the whole schema once, when `check-answer.ts` loads, and refuses any other keyword anywhere in it, so no rule is skipped for an answer that happens not to reach it.
 
 Two more options check the answer against the build and `reasoning.md`. The skill gives `--reports` right after writing `answer.json`, left out when no run has a report, and both once `reasoning.md` is written. The workflow gives each one whose files exist.
 
@@ -221,6 +221,11 @@ The shape:
                 "ohrm_sha": "<full sha>",
                 "test_sha": "<full sha>"
             },
+            "first_failing": {
+                "run_id": <first failing run id>,
+                "ohrm_sha": "<full sha>",
+                "test_sha": "<full sha>"
+            },
             "flake": false,
             "explanation": "<two or three plain sentences>",
             "evidence": ["<one concrete item from the logs, report or diff>"]
@@ -238,8 +243,9 @@ The shape:
 - `confidence`: how strongly the evidence supports the verdict, from 0 to 1. The threshold is 0.7: below it the verdict is `undetermined`, and at or above it `leaning` is `null`.
 - `leaning`: always present. When the confidence is below 0.7, the verdict the evidence leaned towards, as `{ "verdict": "...", "commit": "<full sha or null>" }`, or `null` when it leaned nowhere; otherwise `null`.
 - `last_passed`: the last earlier build where the group's tests passed, as `{ "run_id", "ohrm_sha", "test_sha" }`, or `null` when none was found within 30 runs. Only builds whose app and test commits are ancestors of the failing build's count: a merged branch's builds count, and unmerged work on other branches, such as another branch on the fork, is skipped. `test_sha` is always set; `ohrm_sha` is `null` when that build ran a released image and its exact commit isn't recorded. When the group's tests passed last in different builds, it is the newest of them by creation time, since the commit that broke them all came after it. That holds only while the newer build also ran newer code: two counted builds can still be out of ancestor order, on two sides of a merge or because a later build ran an older commit, and then the evidence says so and the confidence is lower. Each test whose own last pass differs from `last_passed` gets an evidence line with its run and commits.
+- `first_failing`: the first failing build, in the same form: the first counted build after `last_passed` where a test of the group failed for the group's cause. A failure with another cause in between doesn't count: when a test passes in build 1, fails in build 2 while the database is down and fails from build 3 on because of a commit, it is build 3. When the group names a commit, the first failing build contains it. It is the failing build itself when no earlier build failed for the cause, and `null` exactly when `last_passed` is.
 - `flake`: `true` when the group's tests both pass and fail on the same code. It is a flag beside the verdict, not a verdict.
-- `explanation`: what went wrong, in plain words. For an intended app change the test didn't follow, it says to update the test if the change was intended.
+- `explanation`: what went wrong, in plain words. When no pass was found, it says why: the test is new, there are no earlier builds, older builds' files are deleted, or there was no pass in the last 30 builds, or however many there are. For an intended app change the test didn't follow, it says to update the test if the change was intended.
 - `evidence`: one or more concrete items, such as an error line, a log line with its timestamp, or a file and hunk from the diff.
 
 The confidence rule is the one rule the schema leaves out: the scorer counts a group that breaks it as wrong instead of refusing the answer.
@@ -253,7 +259,7 @@ The confidence rule is the one rule the schema leaves out: the scorer counts a g
 
 ## Analyser reasoning
 
-Beside `answer.json`, the analyser writes `reasoning.md`, in plain words. It has an optional `# ` title line, a note when the build stopped early, such as `This build stopped early: 60 of 120 tests ran.`, and at most one intro line, then one `## ` heading per group, numbered from 1 in the order of `groups`, with the group's verdict and the short sha of its commit. Each group gets its heading and at most 4 item lines; blank lines don't count. When the items don't fit, infra and test data share a line, and ruled-out commits on the path beyond the budget go into the range summary line by short sha. A build with no groups gets the note, if it stopped early, and at most 4 lines naming the failed step. Under each heading come the commits, app or test repo, that touch code the failing tests run through, one summary line with the counts of the other commits in each compared range, then the infra events found or none, then the test data. Each item says in one line what pointed to that cause and whether it was ruled in, ruled out or, below the 0.7 threshold, the group's leaning, with the missing link. `check-answer.ts --reasoning` checks the headings, the budget and the note. It is for a person checking the verdicts; the scorer doesn't read it.
+Beside `answer.json`, the analyser writes `reasoning.md`, in plain words. It has an optional `# ` title line, a note when the build stopped early, such as `This build stopped early: 60 of 120 tests ran.`, and at most one intro line, then one `## ` heading per group, numbered from 1 in the order of `groups`, with the group's verdict and the short sha of its commit. The line under each heading is the group's history, either `Last passed: build <run id>. First failed: build <run id>.` or `No pass found:` and the reason. Each group gets its heading, its history line and at most 4 item lines; blank lines don't count. When the items don't fit, infra and test data share a line, and ruled-out commits on the path beyond the budget go into the range summary line by short sha. A build with no groups gets the note, if it stopped early, and at most 4 lines naming the failed step. After the history line come the commits, app or test repo, that touch code the failing tests run through, one summary line with the counts of the other commits in each compared range, then the infra events found or none, then the test data. Each item says in one line what pointed to that cause and whether it was ruled in, ruled out or, below the 0.7 threshold, the group's leaning, with the missing link. `check-answer.ts --reasoning` checks the headings, the history lines, the budget and the note. It is for a person checking the verdicts; the scorer doesn't read it.
 
 ## Evaluation
 

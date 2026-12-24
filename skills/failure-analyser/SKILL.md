@@ -217,7 +217,7 @@ This prints one line for each test that failed in any run of the failing build. 
 - `interrupted`: the run stopped during the test, which says nothing about the test;
 - `absent`: the test is not in the report.
 
-The ids are step 3's, even when the two runs checked out into different folders. Only `passed` counts as a pass. If the first run's artifact is missing, take another one from the listing. Artifacts expire after the workflow's retention period, and every run has the same one, so once a run's artifacts are all `expired`, every older run's are too: stop the walk there, and say in each affected group's evidence that the history ran out at the retention limit.
+The ids are step 3's, even when the two runs checked out into different folders. Only `passed` counts as a pass. If the first run's artifact is missing, take another one from the listing. Artifacts expire after the workflow's retention period, and every run has the same one, so once a run's artifacts are all `expired`, every older run's are too: stop the walk there. A group left without a last pass then says so, as described below.
 
 **Only runs on the failing build's line of history count.** A run counts when its app commit and its test commit are both ancestors of the failing build's. A branch merged into that line keeps its runs; unmerged work, such as another branch on the fork or a test-repo branch still under review, is skipped. Check the test commit first, before any download: a run's `headSha` in `history.tsv` is its `test_sha`. Then take the run's app commit from its record, read as in step 2, and check that too.
 
@@ -237,11 +237,27 @@ A run fails the check when a commit doesn't resolve, or when its app ref is a br
 
 For each still-open test, write down per counted run whether it passed, failed (with the first line of its error), was skipped, or was absent from the report. A run with no report says nothing about the test.
 
-For each test's last passing run, record the run id, its app commit and its test commit, read as in step 2. The answer's `ohrm_sha` is the app commit, and stays `null` for an older run on the released image, but keep the tag's commit from the check for step 6. If a test didn't pass in any counted run, its group says so and `last_passed` is `null`. What that means depends on what the runs showed:
+For each test's last passing run, record the run id, its app commit and its test commit, read as in step 2. The answer's `ohrm_sha` is the app commit, and stays `null` for an older run on the released image, but keep the tag's commit from the check for step 6. If a test didn't pass in any counted run, its group's `last_passed` and `first_failing` are `null`, and its `explanation` and its history line in `reasoning.md` give the reason in plain words, the first of these that fits:
+
+- there are no earlier builds: no run in `history.tsv` counts;
+- the test is new: it is absent from every counted report;
+- older builds' files are deleted: the walk stopped at a run whose artifacts are all `expired`;
+- no pass in the last N builds, with the number of runs in `history.tsv`, at most 30.
+
+What a missing pass means for the verdict depends on what the runs showed:
 
 - **Absent from every counted report**: the test is new. Find the test-repo commit that added it, with `git -C repos/tests log --format='%H %s' -S '<test title>' -- "${TEST_ROOT}<spec path>"`, and read that commit: a new test that fails on its first run usually points at the test or at what it assumes about the app.
 - **Failed the same way in every counted report**: the failure predates the window, so the recent commits didn't cause it. Weigh it by its own evidence, such as the error, the logs and the test code, not by the commits.
 - **Otherwise**, for example skipped or with no report: the verdict is normally `undetermined`.
+
+**The first failing build** of a group is the first counted run after its `last_passed` where one of its tests failed for the group's cause. Settle it once the groups are final, in step 7, from the reports this walk already downloaded; download no others. Go from `last_passed` towards the failing build and check each counted run:
+
+- A failure with another cause doesn't count. For example, a test passes in run 1, fails in run 2 while the database is down, and fails from run 3 on because of a commit: its first failing build is run 3. The first error line alone can hide this, so when it doesn't settle the cause, compare the whole error and the failing step in that run's `results.json` with the failing build's.
+- When the group names a commit, or its `leaning` does, a run that doesn't contain the commit is too early, whatever its error says. Check an app commit with `git -C repos/app merge-base --is-ancestor <commit> <the run's app commit>`, and a test commit in `repos/tests` against the run's test commit.
+- An outage, a restart or a stalled request is an event of one run, so an earlier run with a similar event failed for another cause. The first failing build of such a group is the failing build itself.
+- A run where the tests were skipped, interrupted or absent shows no failure, so it is not the first failing build.
+
+When no earlier run qualifies, it is the failing build itself.
 
 When the last passing run has the same app and test commits as the failing build, the code didn't change. The cause is a flake, test data or infra, not a commit.
 
@@ -279,6 +295,8 @@ For each group, trace the chain from cause to symptom: the commit or event, the 
 
 A test's chain is done when the diff explains its received value and one record from the failing run shows that value: a response in its trace, the page snapshot in `error-context.md`, a log line or its failing step. Then stop reading for that test. Following the same link through more code, such as finding where the app's UI source builds a message the snapshot already shows, adds no confidence.
 
+With the groups final, settle each group's first failing build, as step 5 defines it.
+
 ### 8. Decide the verdict and its confidence
 
 The evidence decides, not how many tests failed. Many tests failing at once is not by itself evidence for any verdict: it shows only that they share something, a code path or an environment, so look for both. Check in this order and stop at the first that the evidence supports:
@@ -315,6 +333,11 @@ Set `flake: true` when a test both passed and failed on the same app and test co
                 "ohrm_sha": "<full sha>",
                 "test_sha": "<full sha>"
             },
+            "first_failing": {
+                "run_id": <first failing run id>,
+                "ohrm_sha": "<full sha>",
+                "test_sha": "<full sha>"
+            },
             "flake": false,
             "explanation": "Two or three plain sentences: what broke, why, and what to do.",
             "evidence": [
@@ -330,11 +353,12 @@ Set `flake: true` when a test both passed and failed on the same app and test co
 
 - `schema_version` is `2`, the version of the schema this answer follows.
 - `stopped_early` is the field `tests-run.ts` printed in step 3: one entry for each run in which some test didn't run, `[]` when every run was full. A run with no report has no entry; with no report at all, write `[]`.
-- `failing_build` and `last_passed.run_id` are run ids, as numbers.
+- `failing_build`, `last_passed.run_id` and `first_failing.run_id` are run ids, as numbers.
 - `commit` is the full app sha for a code change, the test repo sha for a test script problem caused by a test commit, and `null` otherwise, including below `CONFIDENCE_THRESHOLD`.
 - `leaning` is `{ "verdict": "...", "commit": "<full sha or null>" }` below `CONFIDENCE_THRESHOLD`, otherwise `null`.
 - `last_passed` is the run where the group's tests last passed, with its app and test commits. `test_sha` is always set; `ohrm_sha` is the app commit, `null` when that run recorded only an image tag. When the group's tests passed last in different runs, use the newest by creation time, since one commit that broke them all came after it. That holds only while the newer run also ran newer code: when the runs' commits aren't in ancestor order, say so in the evidence and lower the confidence. When no passing run was found, use `null`.
-- `explanation` is plain words for a developer who has not seen the build.
+- `first_failing` is the group's first failing build, as step 5 defines it, with its commits read like those of `last_passed`. It is `null` exactly when `last_passed` is.
+- `explanation` is plain words for a developer who has not seen the build. When no pass was found, it gives the reason from step 5.
 - `evidence` lists concrete items, each with its source: a file and line, a log line with its timestamp, a commit and the changed line, a run id. Say when a comparison is weaker, such as a run with no record or an unresolvable commit. Give one line, `run <id>: <test> passed on app <sha>, test <sha>`, for each test whose own last pass differs from `last_passed`.
 
 Write `answer.json` and check it in one command, with every run's report of the failing build. The quoted `'EOF'` keeps the shell from expanding anything in the JSON:
@@ -349,11 +373,16 @@ node "${CLAUDE_SKILL_DIR}/scripts/check-answer.ts" answer.json \
 
 To fix an error, edit the file and run the checker again.
 
-When no run has a `json-report/`, as for a build that failed outside the tests, leave out `--reports`. The checker checks `answer.json` against the schema, that every failing test of the failing build is in exactly one group, that no group holds an id the lister didn't print, and that `stopped_early` matches the reports. Each error is one line naming the rule and where it broke; fix them all and run it again. When it passes, it prints one line per group with its number, test count, verdict, short commit and confidence: check there that each `confidence` is consistent with its `verdict` and `leaning`.
+When no run has a `json-report/`, as for a build that failed outside the tests, leave out `--reports`. The checker checks `answer.json` against the schema, that each group's `first_failing` fits its `last_passed`, that every failing test of the failing build is in exactly one group, that no group holds an id the lister didn't print, and that `stopped_early` matches the reports. Each error is one line naming the rule and where it broke; fix them all and run it again. When it passes, it prints one line per group with its number, test count, verdict, short commit and confidence: check there that each `confidence` is consistent with its `verdict` and `leaning`.
 
 ### 10. Write `reasoning.md`
 
-Next to `answer.json`, write `reasoning.md` for a developer who wants to check the verdicts. When a run stopped early, the note `tests-run.ts` printed in step 3 comes first, on a line of its own before the first heading, such as `This build stopped early: 60 of 120 tests ran.` Give each group a heading, in the order of `groups`: its number, a few words on the symptom, its verdict and, when set, the short sha of its commit. Under the heading, give one item per candidate cause, each one plain line: what pointed to it, and what ruled it in or out.
+Next to `answer.json`, write `reasoning.md` for a developer who wants to check the verdicts. When a run stopped early, the note `tests-run.ts` printed in step 3 comes first, on a line of its own before the first heading, such as `This build stopped early: 60 of 120 tests ran.` Give each group a heading, in the order of `groups`: its number, a few words on the symptom, its verdict and, when set, the short sha of its commit. Directly under the heading comes the group's history line, exactly in one of these forms:
+
+- `Last passed: build <run id>. First failed: build <run id>.`, with the run ids of `last_passed` and `first_failing`;
+- `No pass found: <reason>.`, with the reason from step 5, such as `No pass found: no pass in the last 30 builds.`
+
+After it, give one item per candidate cause, each one plain line: what pointed to it, and what ruled it in or out.
 
 - **Commits**: one item per `>` commit, app or test repo, that touches code the failing tests run through, by the test in step 8. Each compared range then gets one summary line for its other commits, with their counts. When groups share a range, give its summary under the first of them and refer back to it.
 - **Infra**: one item, naming the events found, or saying none were.
@@ -364,14 +393,16 @@ Each item ends with its outcome: `Ruled in.` for the cause behind the group's ve
 ```markdown
 ## 1. Leave request create returns 422: code change, `<short sha>`
 
+Last passed: build <run id>. First failed: build <run id>.
+
 - App `<short sha>`: changes the date check the endpoint calls, and the new check rejects a one-day request, which matches the 422. Ruled in.
 - Test `<short sha>`: changes the leave request factory, but it builds the same dates as in the last passing run. Ruled out.
 - Range `<short sha>...<short sha>`: 5 other app commits and 2 other test commits touch nothing on the failing path. Ruled out.
 - Infra and test data: no restart or database error in the app logs during the test, and no record from another test or run clashes with the request. Ruled out.
 ```
 
-Each group's budget is its heading and at most 4 item lines under it. Every non-blank line under a heading counts; blank lines don't. Before the first heading, the file holds at most a `# ` title line, the note on an early stop and one intro line, such as the run where every test last passed. Name each source in a few words and leave the quotes to the `evidence` in `answer.json`. When a group's items don't fit, fold them in this order: its infra and test data items into one line; a reference to a range summary given under an earlier group into that same line, as in `Range, infra and test data: see group 1; ...`; then the commits on the path that are ruled out, beyond the ones that fit, into the range summary line, each by its short sha. With no groups, write at most 4 lines that name the failed step, besides the title and the note, and no heading.
+Each group's budget is its heading, its history line and at most 4 item lines. Every other non-blank line under a heading counts as an item line; blank lines don't. Before the first heading, the file holds at most a `# ` title line, the note on an early stop and one intro line, such as the run where every test last passed. Name each source in a few words and leave the quotes to the `evidence` in `answer.json`. When a group's items don't fit, fold them in this order: its infra and test data items into one line; a reference to a range summary given under an earlier group into that same line, as in `Range, infra and test data: see group 1; ...`; then the commits on the path that are ruled out, beyond the ones that fit, into the range summary line, each by its short sha. With no groups, write at most 4 lines that name the failed step, besides the title and the note, and no heading.
 
-Write and check it in one command too: `cat > reasoning.md <<'EOF'`, then the checker command of step 9 with `--reasoning reasoning.md` added. It also says when the note on an early stop is missing or not needed, and names each group whose heading is out of the order of `groups` or lacks the group's verdict and short commit, each group over its budget, and a heading count that doesn't match `groups`. Check yourself that each `Ruled in.` item matches its group's `verdict` and `commit`, and each `Leaning, not ruled in:` item its group's `leaning`.
+Write and check it in one command too: `cat > reasoning.md <<'EOF'`, then the checker command of step 9 with `--reasoning reasoning.md` added. It also says when the note on an early stop is missing or not needed, and names each group whose heading is out of the order of `groups` or lacks the group's verdict and short commit, each group without its history line, each group over its budget, and a heading count that doesn't match `groups`. Check yourself that each `Ruled in.` item matches its group's `verdict` and `commit`, and each `Leaning, not ruled in:` item its group's `leaning`.
 
 End with a short summary in chat: one line per group with its verdict, its confidence, its commit and the strongest piece of evidence.
