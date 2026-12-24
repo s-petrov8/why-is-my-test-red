@@ -69,6 +69,7 @@
                 "leaning",
                 "last_passed",
                 "first_failing",
+                "commits_since_last_pass",
                 "flake",
                 "explanation",
                 "evidence"
@@ -104,6 +105,13 @@
                 "first_failing": {
                     "description": "The first counted build after last_passed where a test of the group failed for the group's cause, which is the failing build itself when no earlier one did. Null exactly when last_passed is null.",
                     "anyOf": [{ "$ref": "#/$defs/build" }, { "type": "null" }]
+                },
+                "commits_since_last_pass": {
+                    "description": "How many app and test commits lie after last_passed, up to the failing build. A commit of a repo that holds both counts once. Null exactly when last_passed is null.",
+                    "anyOf": [
+                        { "type": "integer", "minimum": 0 },
+                        { "type": "null" }
+                    ]
                 },
                 "flake": {
                     "description": "True when the group's tests both pass and fail on the same app and test code.",

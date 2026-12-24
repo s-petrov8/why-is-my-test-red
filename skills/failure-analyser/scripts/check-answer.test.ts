@@ -32,6 +32,7 @@ const group = {
     leaning: null,
     last_passed: { run_id: 1000, ohrm_sha: SHA, test_sha: SHA },
     first_failing: { run_id: 1001, ohrm_sha: SHA, test_sha: SHA },
+    commits_since_last_pass: 3,
     flake: false,
     explanation: 'e',
     evidence: ['x'],
@@ -604,7 +605,12 @@ void describe('check-answer on the history of a group', () => {
         ohrm_sha: SHA,
         test_sha: SHA,
     });
-    const noPass = { ...group, last_passed: null, first_failing: null };
+    const noPass = {
+        ...group,
+        last_passed: null,
+        first_failing: null,
+        commits_since_last_pass: null,
+    };
     const heading = '## 1. Balance off by one: code change, `0123456`';
 
     void it('accepts a first failing build between the last pass and this build', () => {
@@ -697,6 +703,114 @@ void describe('check-answer on the history of a group', () => {
                 [wanted]
             );
         }
+    });
+});
+
+void describe('check-answer on many commits since the last pass', () => {
+    const many = {
+        ...group,
+        commits_since_last_pass: 33,
+        confidence: 0.85,
+        evidence: [
+            'x',
+            '33 commits since the last pass, more than the 32 tested, so the confidence is at most 0.85',
+        ],
+    };
+
+    void it('caps no group at 32 commits', () => {
+        const run = check(
+            answerOf({ ...group, commits_since_last_pass: 32, confidence: 1 })
+        );
+        assert.equal(run.status, 0, run.output);
+    });
+
+    void it('accepts 0.85 and lower above 32 commits', () => {
+        for (const confidence of [0.85, 0.7]) {
+            const run = check(answerOf({ ...many, confidence }));
+            assert.equal(run.status, 0, run.output);
+        }
+    });
+
+    void it('refuses more than 0.85 above 32 commits', () => {
+        const run = check(answerOf({ ...many, confidence: 0.86 }));
+        assert.equal(run.status, 1);
+        assert.ok(
+            run.output.includes(
+                '- commit cap: group 1 (groups[0]) names a commit out of 33 since the last pass, more than 32, so its confidence is at most 0.85; it is 0.86.'
+            ),
+            run.output
+        );
+    });
+
+    void it('needs the evidence line that gives the number', () => {
+        for (const evidence of [
+            ['x'],
+            ['133 commits since the last pass, more than the 32 tested'],
+        ]) {
+            const run = check(answerOf({ ...many, evidence }));
+            assert.equal(run.status, 1);
+            assert.ok(
+                run.output.includes(
+                    '- commit cap: group 1 (groups[0]) has no evidence line starting "33 commits since the last pass".'
+                ),
+                run.output
+            );
+        }
+    });
+
+    void it('caps no group that names no commit', () => {
+        for (const verdict of ['infra problem', 'test script problem']) {
+            const run = check(
+                answerOf({
+                    ...group,
+                    verdict,
+                    commit: null,
+                    commits_since_last_pass: 300,
+                    confidence: 0.95,
+                })
+            );
+            assert.equal(run.status, 0, run.output);
+        }
+    });
+
+    void it('caps a test script problem that names a commit', () => {
+        const run = check(
+            answerOf({
+                ...many,
+                verdict: 'test script problem',
+                confidence: 0.9,
+            })
+        );
+        assert.equal(run.status, 1);
+        assert.match(run.output, /- commit cap: group 1/);
+    });
+
+    void it('needs the count exactly when there is a last pass', () => {
+        const cases: [unknown, string][] = [
+            [
+                { ...group, commits_since_last_pass: null },
+                'has a last_passed but no commits_since_last_pass.',
+            ],
+            [
+                { ...group, last_passed: null, first_failing: null },
+                'has commits_since_last_pass but no last_passed; with no pass found, it is null.',
+            ],
+        ];
+        for (const [broken, message] of cases) {
+            const run = check(answerOf(broken));
+            assert.equal(run.status, 1);
+            assert.ok(
+                run.output.includes(
+                    `- history: group 1 (groups[0]) ${message}`
+                ),
+                run.output
+            );
+        }
+        const { commits_since_last_pass: _, ...rest } = group;
+        assert.match(
+            check(answerOf(rest)).output,
+            /- groups\[0\]\.commits_since_last_pass is missing\./
+        );
     });
 });
 
