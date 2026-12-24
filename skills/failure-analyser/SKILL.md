@@ -46,6 +46,8 @@ A group's confidence is at most 0.85 when its evidence is mixed, in any of these
 - another commit or infra event in the compared range touches the same code path or falls in the same time window;
 - a test joined the group by the code-path tie-break of step 7.
 
+The same cap holds for a group that names a commit when more than 32 commits lie between its last pass and the failing build, however clear the evidence is, because the analyser was never tested with more. Step 6 counts them. One evidence line of the group then gives the number and the reason, and starts with the number: `50 commits since the last pass, more than the 32 tested, so the confidence is at most 0.85`. Still read every commit. A group that names no commit, such as an infra problem, is not capped for this.
+
 The cap only lowers a confidence that is above 0.85: a group that would score 0.9 gets 0.85, and one at 0.75 keeps 0.75. It never moves a group across `CONFIDENCE_THRESHOLD`, so it changes no verdict. It marks the groups a reader should check first.
 
 Below `CONFIDENCE_THRESHOLD`, `verdict` is `undetermined` and `commit` is `null`, and `leaning` holds the verdict the evidence leaned towards, with its commit if it has one. `leaning` is `null` only when no verdict is favoured at all. At or above `CONFIDENCE_THRESHOLD`, `leaning` is `null`.
@@ -273,6 +275,16 @@ git -C repos/tests log --oneline --stat <last passing test_sha>..<failing test_s
 git -C repos/tests log -p --format='commit %H %s' <last passing test_sha>..<failing test_sha> > tests-range.diff
 ```
 
+Count the commits of each last passing run's ranges with git, never by hand. When the app repo is the test repo, `repos/app` is `repos/tests`, and `sort -u` counts each commit once:
+
+```bash
+{ git -C repos/app rev-list <last passing app commit>..<failing app commit>
+  git -C repos/tests rev-list <last passing test_sha>..<failing test_sha>
+} | sort -u | wc -l
+```
+
+The number is the `commits_since_last_pass` of every group whose `last_passed` is that run.
+
 The test range holds every change in the test repo, such as to the suite workflow, the lock file or the env files, and any of them can be a cause. The config's `test_paths` say which files are test code: a change under them is a test change. They are pathspecs from the repo root, so compare them with the repo paths git prints, and with a failing spec's repo path, `${TEST_ROOT}<spec path>`, never with an id's spec path. When the app repo and the test repo are the same repo, a commit in the range that touches only files outside `test_paths` is an app change.
 
 When the app repo is the test repo and the app and test commits of both builds are the same, the two ranges are one: write it once. Write each range's commits once to its file, as here, and read them from it with `sed -n` and `grep -n`, instead of one `git diff` or `git show` per file or commit. Each commit starts at its `commit <sha>` line. When groups have different last passing runs, give each range its own file name.
@@ -338,6 +350,7 @@ Set `flake: true` when a test both passed and failed on the same app and test co
                 "ohrm_sha": "<full sha>",
                 "test_sha": "<full sha>"
             },
+            "commits_since_last_pass": <number of commits>,
             "flake": false,
             "explanation": "Two or three plain sentences: what broke, why, and what to do.",
             "evidence": [
@@ -358,6 +371,7 @@ Set `flake: true` when a test both passed and failed on the same app and test co
 - `leaning` is `{ "verdict": "...", "commit": "<full sha or null>" }` below `CONFIDENCE_THRESHOLD`, otherwise `null`.
 - `last_passed` is the run where the group's tests last passed, with its app and test commits. `test_sha` is always set; `ohrm_sha` is the app commit, `null` when that run recorded only an image tag. When the group's tests passed last in different runs, use the newest by creation time, since one commit that broke them all came after it. That holds only while the newer run also ran newer code: when the runs' commits aren't in ancestor order, say so in the evidence and lower the confidence. When no passing run was found, use `null`.
 - `first_failing` is the group's first failing build, as step 5 defines it, with its commits read like those of `last_passed`. It is `null` exactly when `last_passed` is.
+- `commits_since_last_pass` is the number step 6 counted for the group's `last_passed`, `null` exactly when `last_passed` is.
 - `explanation` is plain words for a developer who has not seen the build. When no pass was found, it gives the reason from step 5.
 - `evidence` lists concrete items, each with its source: a file and line, a log line with its timestamp, a commit and the changed line, a run id. Say when a comparison is weaker, such as a run with no record or an unresolvable commit. Give one line, `run <id>: <test> passed on app <sha>, test <sha>`, for each test whose own last pass differs from `last_passed`.
 
@@ -373,7 +387,7 @@ node "${CLAUDE_SKILL_DIR}/scripts/check-answer.ts" answer.json \
 
 To fix an error, edit the file and run the checker again.
 
-When no run has a `json-report/`, as for a build that failed outside the tests, leave out `--reports`. The checker checks `answer.json` against the schema, that each group's `first_failing` fits its `last_passed`, that every failing test of the failing build is in exactly one group, that no group holds an id the lister didn't print, and that `stopped_early` matches the reports. Each error is one line naming the rule and where it broke; fix them all and run it again. When it passes, it prints one line per group with its number, test count, verdict, short commit and confidence: check there that each `confidence` is consistent with its `verdict` and `leaning`.
+When no run has a `json-report/`, as for a build that failed outside the tests, leave out `--reports`. The checker checks `answer.json` against the schema, that each group's `first_failing` and `commits_since_last_pass` fit its `last_passed`, that a group naming one of more than 32 commits keeps to the cap and says so, that every failing test of the failing build is in exactly one group, that no group holds an id the lister didn't print, and that `stopped_early` matches the reports. Each error is one line naming the rule and where it broke; fix them all and run it again. When it passes, it prints one line per group with its number, test count, verdict, short commit and confidence: check there that each `confidence` is consistent with its `verdict` and `leaning`.
 
 ### 10. Write `reasoning.md`
 

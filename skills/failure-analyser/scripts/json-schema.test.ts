@@ -148,6 +148,7 @@ void describe('the answer schema', () => {
             leaning: { verdict: 'code change', commit: sha },
             last_passed: { run_id: 1, ohrm_sha: null, test_sha: sha },
             first_failing: { run_id: 2, ohrm_sha: null, test_sha: sha },
+            commits_since_last_pass: 0,
             flake: true,
             explanation: 'e',
             evidence: ['x'],

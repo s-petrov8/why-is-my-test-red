@@ -4,7 +4,8 @@
  * that every failing test is in exactly one group and that `stopped_early`
  * holds the runs that stopped early, and with reasoning.md that the file has
  * one heading and history line per group, fits its line budget and notes a
- * stop. It always checks that each group's builds are in order. On success it
+ * stop. It always checks that each group's builds are in order, and the
+ * confidence cap of a group that names one of many commits. On success it
  * prints one line per group: number, test count, verdict, short commit and
  * confidence.
  *
@@ -41,6 +42,12 @@ export const INTRO_LINES = 1;
 
 /** The most item lines reasoning.md may give one group under its heading. */
 export const ITEM_LINES_PER_GROUP = 4;
+
+/** The most commits since the last pass the analyser was tested with. */
+export const TESTED_COMMITS = 32;
+
+/** The most confidence of a group that names a commit out of more than that. */
+export const MANY_COMMITS_CONFIDENCE = 0.85;
 
 const USAGE =
     'Usage: node skills/failure-analyser/scripts/check-answer.ts <answer.json> [--reports <json-report/results.json> ...] [--reasoning <reasoning.md>]\n';
@@ -97,6 +104,8 @@ interface GroupView {
     /** The run ids of the group's builds. */
     lastPassed?: number;
     firstFailing?: number;
+    commitsSinceLastPass?: number;
+    evidence: string[];
 }
 
 /**
@@ -106,7 +115,7 @@ interface GroupView {
 function groupViews(answer: unknown): GroupView[] {
     if (!isRecord(answer) || !Array.isArray(answer.groups)) return [];
     return answer.groups.map((group: unknown): GroupView => {
-        if (!isRecord(group)) return { tests: [] };
+        if (!isRecord(group)) return { tests: [], evidence: [] };
         const leaning = isRecord(group.leaning)
             ? {
                   verdict: text(group.leaning.verdict),
@@ -114,26 +123,31 @@ function groupViews(answer: unknown): GroupView[] {
               }
             : undefined;
         return {
-            tests: Array.isArray(group.tests)
-                ? group.tests.filter((id) => typeof id === 'string')
-                : [],
+            tests: texts(group.tests),
             verdict: text(group.verdict),
             commit: text(group.commit),
-            confidence:
-                typeof group.confidence === 'number'
-                    ? group.confidence
-                    : undefined,
+            confidence: numeric(group.confidence),
             leaning,
             lastPassed: runId(group.last_passed),
             firstFailing: runId(group.first_failing),
+            commitsSinceLastPass: numeric(group.commits_since_last_pass),
+            evidence: texts(group.evidence),
         };
     });
 }
 
 function runId(build: unknown): number | undefined {
-    return isRecord(build) && typeof build.run_id === 'number'
-        ? build.run_id
-        : undefined;
+    return isRecord(build) ? numeric(build.run_id) : undefined;
+}
+
+function numeric(value: unknown): number | undefined {
+    return typeof value === 'number' ? value : undefined;
+}
+
+function texts(value: unknown): string[] {
+    return Array.isArray(value)
+        ? value.filter((item) => typeof item === 'string')
+        : [];
 }
 
 function text(value: unknown): string | undefined {
@@ -216,6 +230,45 @@ export function historyErrors(answer: unknown): string[] {
             ];
         }
         return [];
+    });
+}
+
+/**
+ * Lists the groups whose commit count is missing beside a last pass, or set
+ * without one, and the groups that name a commit out of more than
+ * TESTED_COMMITS with too high a confidence or no evidence line on the number.
+ * @param answer - the parsed answer.json
+ * @returns one message per broken rule
+ */
+export function commitCountErrors(answer: unknown): string[] {
+    return groupViews(answer).flatMap((group, i) => {
+        const count = group.commitsSinceLastPass;
+        const errors: string[] = [];
+        if (count === undefined && group.lastPassed !== undefined) {
+            errors.push(
+                `history: ${groupName(i)} has a last_passed but no commits_since_last_pass.`
+            );
+        }
+        if (count !== undefined && group.lastPassed === undefined) {
+            errors.push(
+                `history: ${groupName(i)} has commits_since_last_pass but no last_passed; with no pass found, it is null.`
+            );
+        }
+        if (count === undefined || count <= TESTED_COMMITS || !group.commit) {
+            return errors;
+        }
+        if ((group.confidence ?? 0) > MANY_COMMITS_CONFIDENCE) {
+            errors.push(
+                `commit cap: ${groupName(i)} names a commit out of ${count} since the last pass, more than ${TESTED_COMMITS}, so its confidence is at most ${MANY_COMMITS_CONFIDENCE}; it is ${group.confidence}.`
+            );
+        }
+        const start = `${count} commits since the last pass`;
+        if (!group.evidence.some((line) => line.startsWith(start))) {
+            errors.push(
+                `commit cap: ${groupName(i)} has no evidence line starting "${start}".`
+            );
+        }
+        return errors;
     });
 }
 
@@ -576,6 +629,7 @@ function main(argv: string[]): number {
     const schemaErrors = answerErrors(answer);
     const ruleErrors = [
         ...historyErrors(answer),
+        ...commitCountErrors(answer),
         ...(args.reports.length > 0
             ? [
                   ...coverageErrors(answer, [...failing]),
