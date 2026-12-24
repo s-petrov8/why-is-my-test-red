@@ -68,6 +68,7 @@
                 "confidence",
                 "leaning",
                 "last_passed",
+                "first_failing",
                 "flake",
                 "explanation",
                 "evidence"
@@ -98,10 +99,11 @@
                 },
                 "last_passed": {
                     "description": "The newest earlier build where the group's tests passed, or null when none was found.",
-                    "anyOf": [
-                        { "$ref": "#/$defs/lastPassed" },
-                        { "type": "null" }
-                    ]
+                    "anyOf": [{ "$ref": "#/$defs/build" }, { "type": "null" }]
+                },
+                "first_failing": {
+                    "description": "The first counted build after last_passed where a test of the group failed for the group's cause, which is the failing build itself when no earlier one did. Null exactly when last_passed is null.",
+                    "anyOf": [{ "$ref": "#/$defs/build" }, { "type": "null" }]
                 },
                 "flake": {
                     "description": "True when the group's tests both pass and fail on the same app and test code.",
@@ -161,7 +163,8 @@
                 }
             }
         },
-        "lastPassed": {
+        "build": {
+            "description": "One build, with the commits it ran.",
             "type": "object",
             "required": ["run_id", "ohrm_sha", "test_sha"],
             "additionalProperties": false,
