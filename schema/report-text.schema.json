@@ -34,7 +34,7 @@
             "additionalProperties": false,
             "properties": {
                 "area": {
-                    "description": "What the group's tests are about, in one to five words that fit before the word tests, such as `cart total`.",
+                    "description": "The feature the group's tests are about, in one to five words that fit before the word tests, such as `cart total`.",
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 50
@@ -46,17 +46,17 @@
                     "maxLength": 300
                 },
                 "quote": {
-                    "description": "The exact lines of the group's commit that broke the tests. Null when no commit is named.",
+                    "description": "The exact lines of the group's commit that broke the tests: the wrong ones, not a call to them. Null when no commit is named.",
                     "anyOf": [{ "$ref": "#/$defs/quote" }, { "type": "null" }]
                 },
                 "expected": {
-                    "description": "What the tests expected, as short as the value itself, such as `active: true`.",
+                    "description": "What the tests expected, as short as the value itself, such as `Total: €59.97`.",
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 120
                 },
                 "received": {
-                    "description": "What they got instead, such as `active: false`.",
+                    "description": "What they got instead, such as `Total: €60.00`.",
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 120
@@ -115,7 +115,7 @@
                     }
                 },
                 "note": {
-                    "description": "What is wrong with the quoted lines, in a few words, such as `Missing on this line: the server's own address`.",
+                    "description": "What is wrong with the quoted lines, in a few words, such as `Rounds each item. Only the sum should be rounded`.",
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 120
