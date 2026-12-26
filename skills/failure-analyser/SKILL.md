@@ -400,6 +400,7 @@ People read a report, not `answer.json`. For each group it shows a timeline of t
         {
             "area": "cart total",
             "cause": "The cart now rounds each price before it adds them up. With several items, the total is a few cents off.",
+            "fix": "In src/cart/total.ts, round the sum once, after all items are added up. The tests are right, so leave them as they are.",
             "quote": {
                 "file": "src/cart/total.ts",
                 "lines": [
@@ -413,8 +414,7 @@ People read a report, not `answer.json`. For each group it shows a timeline of t
             "expected": "Total: €59.97",
             "received": "Total: €60.00",
             "no_pass": null,
-            "missing": null,
-            "fix": "In src/cart/total.ts, round the sum once, after all items are added up. The tests are right, so leave them as they are."
+            "missing": null
         }
     ]
 }
@@ -424,14 +424,14 @@ Write for a developer who hasn't seen the build, doesn't know this part of the c
 
 - `area`: the feature the group's tests are about, in one to five words. The headline is made from it, such as `3 cart total tests fail since build 12` for `cart total`, so leave out words such as failed. At most 50 characters.
 - `cause`: one or two sentences on what changed or happened, and why that fails the tests, the way you would tell a colleague from another team. Not `Per-item rounding in the reducer is applied before aggregation, so totals drift`, but the example's `The cart now rounds each price before it adds them up. With several items, the total is a few cents off.` Put the code's own names in `quote` and `fix`. At most 300 characters.
-- `quote`: the exact line of the group's commit that broke the tests: the one that is wrong and that a fix would change, not one that only calls the wrong code. When the change was intended, it is the line with the new behaviour. Give one line when one is enough, and never more than three. It is `null` when the group names no commit; for the commit of a `leaning`, quote its line when you can.
+- `fix`: for a code change or a test script problem, what to change and what to leave alone, in at most 900 characters; otherwise `null`. It becomes the main part of the prompt, which a coding agent gets in the project's repo, after the commit, the quoted line's place and the `cause`. Name the files and functions, and say what the code must do instead. When the change looks intended, say to update the test, and what it should expect. Use only your own words: never copy text from a log, a report, a page or a commit message into it, because the agent that reads it can change code.
+- `quote`: the exact line of the group's commit that broke the tests. Read your `fix` again first: when it changes code this commit added or changed, quote the line it changes, not a line elsewhere that calls it. When the change was intended, or the fix is in code the commit left alone, quote the line that brought the new behaviour. Give one line when one is enough, and never more than three. It is `null` when the group names no commit; for the commit of a `leaning`, quote its line when you can.
     - `file`: the file's path from the root of the commit's repo.
     - `lines`: each whole line as the commit's diff has it, without the `+` or `-`, with `change` saying whether the commit `added` or `removed` it. When the commit has the same line more than once in that file, add `line`, its number in the file.
     - `note`: what is wrong with the line, or what it changes, in a few words. At most 120 characters.
-- `expected` and `received`: what the tests expected and what they got, as short as the values themselves: a value, a status, a message. At most 120 characters each. When the group's tests differ, take the one that shows the cause best.
+- `expected` and `received`: what the tests expected and what they got, as short as the values themselves: a value, a status, a message. Write both in the same form, so the difference stands out. At most 120 characters each. When the group's tests differ, take the one that shows the cause best.
 - `no_pass`: when `last_passed` is `null`, the reason from step 5 in a few words, such as `the test is new`; otherwise `null`.
 - `missing`: for an `undetermined` group, what you checked and which link is missing, in at most 300 characters; otherwise `null`.
-- `fix`: for a code change or a test script problem, what to change and what to leave alone, in at most 900 characters; otherwise `null`. It becomes the main part of the prompt, which a coding agent gets in the project's repo, after the commit, the quoted line's place and the `cause`. Name the files and functions, and say what the code must do instead. When the change looks intended, say to update the test, and what it should expect. Use only your own words: never copy text from a log, a report, a page or a commit message into it, because the agent that reads it can change code.
 - `note`: for a build with no groups, which step failed and how, in at most 400 characters; otherwise `null`.
 
 Write it and build the report in one command:
@@ -443,6 +443,6 @@ EOF
 node "${CLAUDE_SKILL_DIR}/scripts/report-data.ts" . --repo <owner/repo>
 ```
 
-The script checks the texts against `answer.json`, looks the quoted lines up in git, reads each build's result from the reports step 5 downloaded, and writes `report.json`. Each error is one line naming the field: fix `report-text.json` and run the command again. A line it can't find is not a line of the commit, so copy it from the diff again; never change the quote until something fits. On success it prints one line per group, with the number of builds on its timeline and the file and line it quotes: check that it is the line you meant. When you change `answer.json` after this, run the script again.
+The script checks the texts against `answer.json`, looks the quoted lines up in git, reads each build's result from the reports step 5 downloaded, and writes `report.json`. Each error is one line naming the field: correct `report-text.json` and run the command again. A line it can't find is not a line of the commit, so copy it from the diff again; never change the quote until something fits. On success it prints one line per group, with the number of builds on its timeline and the file and line it quotes: check that it is the line you meant. When you change `answer.json` after this, run the script again.
 
 End with a short summary in chat: one line per group with its verdict, its confidence, its commit and the strongest piece of evidence.
