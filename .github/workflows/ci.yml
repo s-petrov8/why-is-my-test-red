@@ -21,6 +21,38 @@ jobs:
             - run: npm test
             - run: npm run typecheck
             - run: npm run format:check
+    # Draws the made-up sample reports the way analyse.yml does, so a pull request shows how a
+    # report looks: the short version on this run's page, the full one as a web page.
+    sample-report:
+        runs-on: ubuntu-latest
+        strategy:
+            matrix:
+                sample: [one-cause, four-causes]
+        env:
+            SAMPLE: ${{ matrix.sample }}
+        steps:
+            - uses: actions/checkout@v7
+            - uses: actions/setup-node@v7
+              with:
+                  node-version-file: .nvmrc
+            - name: Draw the web page
+              run: |
+                  node skills/failure-analyser/scripts/report-page.ts \
+                      "skills/failure-analyser/scripts/fixtures/report-page/$SAMPLE.json" --html "sample-$SAMPLE.html"
+            - name: Upload the web page
+              id: page
+              uses: actions/upload-artifact@v7
+              with:
+                  path: sample-${{ matrix.sample }}.html
+                  archive: false
+                  retention-days: 30
+            - name: Write the summary
+              env:
+                  PAGE_URL: ${{ steps.page.outputs.artifact-url }}
+              run: |
+                  node skills/failure-analyser/scripts/report-page.ts \
+                      "skills/failure-analyser/scripts/fixtures/report-page/$SAMPLE.json" --summary summary.md --report-url "$PAGE_URL"
+                  { echo "> A sample with made-up data, so its links to builds and commits lead nowhere."; echo; cat summary.md; } >> "$GITHUB_STEP_SUMMARY"
     actionlint:
         runs-on: ubuntu-latest
         steps:

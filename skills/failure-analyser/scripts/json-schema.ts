@@ -1,7 +1,7 @@
 /**
- * A small JSON Schema (draft 2020-12) validator for the keywords the answer
- * schema uses. Before it validates anything, it walks the whole schema and
- * refuses any other keyword, wherever it is, so the schema can't use a rule
+ * A small JSON Schema (draft 2020-12) validator for the keywords this plugin's
+ * schemas use. Before it validates anything, it walks the whole schema and
+ * refuses any other keyword, wherever it is, so a schema can't use a rule
  * this validator would silently skip.
  */
 
@@ -26,10 +26,12 @@ const KEYWORDS = new Set([
     'additionalProperties',
     'items',
     'minItems',
+    'maxItems',
     'uniqueItems',
     'minimum',
     'maximum',
     'minLength',
+    'maxLength',
     'pattern',
     'anyOf',
     'allOf',
@@ -220,6 +222,14 @@ export function compileSchema(schema: unknown): (value: unknown) => string[] {
                 );
             }
             if (
+                typeof node.maxLength === 'number' &&
+                [...data].length > node.maxLength
+            ) {
+                errors.push(
+                    `${label(where)} has ${[...data].length} characters, more than ${node.maxLength}.`
+                );
+            }
+            if (
                 typeof node.pattern === 'string' &&
                 !new RegExp(node.pattern, 'u').test(data)
             ) {
@@ -235,6 +245,14 @@ export function compileSchema(schema: unknown): (value: unknown) => string[] {
             ) {
                 errors.push(
                     `${label(where)} has ${data.length} item(s), fewer than ${node.minItems}.`
+                );
+            }
+            if (
+                typeof node.maxItems === 'number' &&
+                data.length > node.maxItems
+            ) {
+                errors.push(
+                    `${label(where)} has ${data.length} items, more than ${node.maxItems}.`
                 );
             }
             if (node.uniqueItems === true) {

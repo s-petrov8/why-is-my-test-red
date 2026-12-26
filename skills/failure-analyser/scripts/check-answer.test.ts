@@ -5,7 +5,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { coverageErrors, groupTable, reasoningErrors } from './check-answer.ts';
+import { coverageErrors, groupTable } from './check-answer.ts';
 
 const SHA = '0123456789abcdef0123456789abcdef01234567';
 const OTHER_SHA = 'fedcba9876543210fedcba9876543210fedcba98';
@@ -54,7 +54,6 @@ function stoppedReport(name: string): string {
 const PAST_DATE = 'tests/leave.spec.ts > leave > should refuse a past date';
 const SIGN_IN = 'tests/auth.setup.ts > should sign in';
 const STOPPED = { run: 1, tests_ran: 3, tests_total: 5 };
-const NOTE = 'This build stopped early: 3 of 5 tests ran.';
 
 /** An answer for the two fixture runs: a code change and an infra problem. */
 const covered = answerOf(
@@ -67,36 +66,15 @@ const covered = answerOf(
     }
 );
 
-/** The history line of a group that has `group`'s builds. */
-const HISTORY = 'Last passed: build 1000. First failed: build 1001.';
-
-const goodReasoning = `# Why run 1001 failed
-
-## 1. Ineligible leave type offered: code change, \`0123456\`
-${HISTORY}
-- App \`0123456\`: the eligible check changes. Ruled in.
-- Infra: no restart. Ruled out.
-
-## 2. Employee search never answered: infra problem
-${HISTORY}
-- Infra: Apache restarts during the search. Ruled in.
-- Test data: fresh per test. Ruled out.
-`;
-
 function check(
     answer: unknown,
-    options: { reports?: string[]; reasoning?: string } = {}
+    options: { reports?: string[] } = {}
 ): { status: number | null; stdout: string; output: string } {
     const root = mkdtempSync(path.join(tmpdir(), 'check-answer-'));
     const file = path.join(root, 'answer.json');
     writeFileSync(file, JSON.stringify(answer));
     const args = [script, file];
     if (options.reports) args.push('--reports', ...options.reports);
-    if (options.reasoning !== undefined) {
-        const reasoning = path.join(root, 'reasoning.md');
-        writeFileSync(reasoning, options.reasoning);
-        args.push('--reasoning', reasoning);
-    }
     const run = spawnSync(process.execPath, args, { encoding: 'utf8' });
     rmSync(root, { recursive: true, force: true });
     return {
@@ -207,16 +185,6 @@ void describe('check-answer command line', () => {
         );
     });
 
-    void it('exits 2 when reasoning.md cannot be read', () => {
-        const run = spawnSync(
-            process.execPath,
-            [script, RUN_1, '--reasoning', path.join(fixtures, 'none.md')],
-            { encoding: 'utf8' }
-        );
-        assert.equal(run.status, 2);
-        assert.match(run.stderr, /none\.md/);
-    });
-
     void it('exits 2 when a report cannot be read', () => {
         const run = check(covered, { reports: [path.join(fixtures, 'none')] });
         assert.equal(run.status, 2);
@@ -284,23 +252,19 @@ void describe('check-answer --reports', () => {
     void it('prints schema errors and rule errors from one run', () => {
         const run = check(
             answerOf({ ...group, tests: [BALANCE], verdict: 'regression' }),
-            { reports: [RUN_1], reasoning: goodReasoning }
+            { reports: [RUN_1] }
         );
         assert.equal(run.status, 1);
         assert.match(
             run.output,
             /does not match schema\/answer\.schema\.json:\n- groups\[0\]\.verdict is "regression"/
         );
-        assert.match(run.output, /reasoning\.md break these rules:\n/);
+        assert.match(run.output, /answer\.json breaks these rules:\n/);
         assert.ok(
             run.output.includes(
                 `- coverage: "${BY_NAME}" fails but is in no group.`
             ),
             run.output
-        );
-        assert.match(
-            run.output,
-            /- reasoning headings: 2 "## " headings for 1 groups/
         );
     });
 
@@ -319,142 +283,7 @@ void describe('check-answer --reports', () => {
     });
 });
 
-void describe('check-answer --reasoning', () => {
-    void it('accepts one numbered heading per group within the budget', () => {
-        const run = check(covered, {
-            reports: [RUN_1, RUN_2],
-            reasoning: goodReasoning,
-        });
-        assert.equal(run.status, 0, run.output);
-        assert.match(
-            run.stdout,
-            /has one heading per group, each with its history line and at most 4 item lines\./
-        );
-        assert.deepEqual(
-            reasoningErrors(
-                goodReasoning.split('\n').slice(2).join('\n'),
-                covered
-            ),
-            []
-        );
-    });
-
-    void it('allows a title and one intro line before the first heading', () => {
-        const intro = 'All tests passed in run 1000.';
-        assert.deepEqual(
-            reasoningErrors(
-                goodReasoning.replace('\n\n## 1.', `\n\n${intro}\n\n## 1.`),
-                covered
-            ),
-            []
-        );
-        assert.deepEqual(
-            reasoningErrors(goodReasoning.replace(/^# .*\n/, intro), covered),
-            []
-        );
-        assert.deepEqual(
-            reasoningErrors(
-                goodReasoning.replace(
-                    '\n\n## 1.',
-                    `\n${intro}\nRanges compared: 3 app commits.\n\n## 1.`
-                ),
-                covered
-            ),
-            [
-                'reasoning layout: line 3 is one line too many before the first "## " heading, where only a "# " title and 1 intro line may come.',
-            ]
-        );
-    });
-
-    void it('accepts an undetermined group whose heading names no commit', () => {
-        const undetermined = answerOf({
-            ...group,
-            verdict: 'undetermined',
-            commit: null,
-            confidence: 0.6,
-            leaning: { verdict: 'code change', commit: OTHER_SHA },
-        });
-        const heading = '## 1. Leave balance off by one: undetermined';
-        assert.deepEqual(
-            reasoningErrors(
-                `${heading}\n${HISTORY}\n- App \`fedcba9\`: touches the balance. Leaning, not ruled in: no trace.\n`,
-                undetermined
-            ),
-            []
-        );
-        assert.deepEqual(
-            reasoningErrors(
-                `## 1. Leave balance off by one\n${HISTORY}\n`,
-                undetermined
-            ),
-            [
-                'reasoning headings: group 1 (groups[0])\'s heading doesn\'t name its verdict, "undetermined".',
-            ]
-        );
-    });
-
-    void it('refuses a group with more item lines than its budget', () => {
-        const errors = reasoningErrors(
-            goodReasoning.replace(
-                '- Infra: no restart. Ruled out.',
-                '- Infra: no restart. Ruled out.\n- Test data: fresh. Ruled out.\n- Range: 3 others. Ruled out.\n  continued on a second line.'
-            ),
-            covered
-        );
-        assert.deepEqual(errors, [
-            'reasoning budget: group 1 (groups[0]) has 5 item lines; the budget is 4 under its heading.',
-        ]);
-    });
-
-    void it('refuses a missing heading and lists the numbers found', () => {
-        const errors = reasoningErrors(
-            goodReasoning,
-            answerOf(group, group, group)
-        );
-        assert.deepEqual(errors, [
-            'reasoning headings: 2 "## " headings for 3 groups (numbers found: 1, 2); give each group one, numbered 1 to 3.',
-        ]);
-    });
-
-    void it('refuses headings out of the order of groups', () => {
-        const swapped = answerOf(
-            (covered as { groups: unknown[] }).groups[1],
-            (covered as { groups: unknown[] }).groups[0]
-        );
-        const errors = reasoningErrors(goodReasoning, swapped);
-        assert.deepEqual(errors, [
-            'reasoning headings: group 1 (groups[0])\'s heading doesn\'t name its verdict, "infra problem".',
-            'reasoning headings: group 2 (groups[1])\'s heading doesn\'t name its verdict, "code change".',
-            'reasoning headings: group 2 (groups[1])\'s heading doesn\'t name its commit, "012345678".',
-        ]);
-        const misnumbered = reasoningErrors(
-            goodReasoning.replace('## 2.', '## 3.'),
-            covered
-        );
-        assert.deepEqual(misnumbered, [
-            'reasoning headings: group 2 (groups[1])\'s heading "## 3. Employee search never answered: infra problem" starts with number 3; it is "## 2." in the order of groups.',
-        ]);
-    });
-
-    void it('allows a short note and no heading when there are no groups', () => {
-        const empty = answerOf();
-        assert.deepEqual(
-            reasoningErrors(
-                '# Run 1001\n\nThe install step failed before any test ran.\n',
-                empty
-            ),
-            []
-        );
-        assert.deepEqual(reasoningErrors(goodReasoning, empty), [
-            'reasoning headings: the answer has no groups, so the file has no "## " heading.',
-            'reasoning budget: with no groups, the file holds at most 4 lines besides the title and the note on an early stop; it has 8.',
-        ]);
-    });
-});
-
 void describe('check-answer on a build that stopped early', () => {
-    const heading = `## 1. Past date accepted: code change, \`0123456\`\n${HISTORY}`;
-
     function stoppedAnswer(stopped: unknown[], test = PAST_DATE): unknown {
         return {
             ...answerOf({ ...group, tests: [test] }),
@@ -499,7 +328,7 @@ void describe('check-answer on a build that stopped early', () => {
         writeFileSync(file, JSON.stringify(report));
         const run = check(
             { ...answerOf(), stopped_early: [STOPPED] },
-            { reports: [file], reasoning: `${NOTE}\n` }
+            { reports: [file] }
         );
         rmSync(root, { recursive: true, force: true });
         assert.equal(run.status, 0, run.output);
@@ -555,48 +384,6 @@ void describe('check-answer on a build that stopped early', () => {
         assert.equal(run.status, 1);
         assert.match(run.output, /- stopped_early is missing\./);
     });
-
-    void it('needs the note before the first heading, beside the intro line', () => {
-        const stopped = stoppedAnswer([STOPPED]);
-        const intro = 'All tests passed in run 1000.';
-        assert.deepEqual(
-            reasoningErrors(
-                `# Title\n\n${NOTE}\n${intro}\n\n${heading}\n`,
-                stopped
-            ),
-            []
-        );
-        const missing = [
-            'reasoning note: no line before the first "## " heading starts with "This build stopped early:" and gives "3 of 5".',
-        ];
-        for (const text of [
-            `${heading}\n`,
-            `${heading}\n- ${NOTE}\n`,
-            `${NOTE.replace('3 of 5', '13 of 50')}\n${heading}\n`,
-        ]) {
-            assert.deepEqual(
-                reasoningErrors(text, stopped).slice(0, 1),
-                missing
-            );
-        }
-    });
-
-    void it('refuses the note for a full build', () => {
-        assert.deepEqual(
-            reasoningErrors(`${NOTE}\n${heading}\n`, stoppedAnswer([])),
-            [
-                'reasoning note: the file says the build stopped early, but stopped_early is empty.',
-            ]
-        );
-    });
-
-    void it('takes the note on top of the four lines of a build with no groups', () => {
-        const none = { ...answerOf(), stopped_early: [STOPPED] };
-        assert.deepEqual(
-            reasoningErrors(`${NOTE}\none\ntwo\nthree\nfour\n`, none),
-            []
-        );
-    });
 });
 
 void describe('check-answer on the history of a group', () => {
@@ -611,7 +398,6 @@ void describe('check-answer on the history of a group', () => {
         first_failing: null,
         commits_since_last_pass: null,
     };
-    const heading = '## 1. Balance off by one: code change, `0123456`';
 
     void it('accepts a first failing build between the last pass and this build', () => {
         // `group` names the failing build itself.
@@ -661,48 +447,6 @@ void describe('check-answer on the history of a group', () => {
         const run = check(answerOf(rest));
         assert.equal(run.status, 1);
         assert.match(run.output, /- groups\[0\]\.first_failing is missing\./);
-    });
-
-    void it('takes the history line on top of the four item lines', () => {
-        const items = '- a\n- b\n- c\n- d\n';
-        assert.deepEqual(
-            reasoningErrors(
-                `${heading}\n\n${HISTORY}\n${items}`,
-                answerOf(group)
-            ),
-            []
-        );
-        assert.deepEqual(
-            reasoningErrors(
-                `${heading}\nNo pass found: no pass in the last 30 builds.\n${items}`,
-                answerOf(noPass)
-            ),
-            []
-        );
-    });
-
-    void it("refuses a missing, misplaced or wrong history line, giving the group's own", () => {
-        const wanted = `reasoning history: the first line under group 1 (groups[0])'s heading isn't "${HISTORY}"`;
-        for (const text of [
-            `${heading}\n- a\n`,
-            `${heading}\n- a\n${HISTORY}\n`,
-            `${heading}\n${HISTORY.replace('1000', '999')}\n- a\n`,
-            `${heading}\nNo pass found: the test is new.\n- a\n`,
-            `${heading}\n`,
-        ]) {
-            assert.deepEqual(reasoningErrors(text, answerOf(group)), [wanted]);
-        }
-    });
-
-    void it('needs the reason when no pass was found', () => {
-        const wanted =
-            'reasoning history: the first line under group 1 (groups[0])\'s heading doesn\'t start with "No pass found:" and the reason.';
-        for (const line of ['- a', 'No pass found:', HISTORY]) {
-            assert.deepEqual(
-                reasoningErrors(`${heading}\n${line}\n`, answerOf(noPass)),
-                [wanted]
-            );
-        }
     });
 });
 

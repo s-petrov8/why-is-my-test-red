@@ -1,0 +1,100 @@
+{
+    "repo": "example/shop",
+    "failing_build": {
+        "run_id": 7000000219,
+        "number": 219,
+        "created_at": "2027-03-04T15:20:00Z",
+        "state": "failed"
+    },
+    "stopped_early": null,
+    "note": null,
+    "groups": [
+        {
+            "area": "cart total",
+            "cause": "The cart now rounds each price before it adds them up. With several items, the total is a few cents off.",
+            "expected": "Total: €59.97",
+            "received": "Total: €60.00",
+            "no_pass": null,
+            "missing": null,
+            "tests": [
+                "tests/cart.spec.ts > cart > should add up three items",
+                "tests/cart.spec.ts > cart > should keep the total after a reload",
+                "tests/checkout.spec.ts > checkout > should show the cart total on the last page"
+            ],
+            "verdict": "code change",
+            "confidence": 0.92,
+            "flake": false,
+            "leaning": null,
+            "commit": {
+                "sha": "21592547bffc80a5e253ba8e0c981599f7d99242",
+                "repo": "example/shop",
+                "date": "2027-03-01T14:05:00+01:00",
+                "first_build": 7000000213,
+                "out_of": 6
+            },
+            "quote": {
+                "file": "src/cart/total.ts",
+                "lines": [
+                    {
+                        "change": "added",
+                        "line": 48,
+                        "text": "return items.reduce((sum, item) => sum + Math.round(item.price * item.count), 0);"
+                    }
+                ],
+                "note": "Rounds each item. Only the sum should be rounded"
+            },
+            "builds": [
+                {
+                    "run_id": 7000000212,
+                    "number": 212,
+                    "created_at": "2027-03-01T09:20:00Z",
+                    "state": "passed"
+                },
+                {
+                    "run_id": 7000000213,
+                    "number": 213,
+                    "created_at": "2027-03-01T15:20:00Z",
+                    "state": "failed"
+                },
+                {
+                    "run_id": 7000000214,
+                    "number": 214,
+                    "created_at": "2027-03-02T09:20:00Z",
+                    "state": "failed"
+                },
+                {
+                    "run_id": 7000000215,
+                    "number": 215,
+                    "created_at": "2027-03-02T15:20:00Z",
+                    "state": "failed"
+                },
+                {
+                    "run_id": 7000000216,
+                    "number": 216,
+                    "created_at": "2027-03-03T09:20:00Z",
+                    "state": "failed"
+                },
+                {
+                    "run_id": 7000000217,
+                    "number": 217,
+                    "created_at": "2027-03-03T15:20:00Z",
+                    "state": "failed"
+                },
+                {
+                    "run_id": 7000000218,
+                    "number": 218,
+                    "created_at": "2027-03-04T09:20:00Z",
+                    "state": "failed"
+                },
+                {
+                    "run_id": 7000000219,
+                    "number": 219,
+                    "created_at": "2027-03-04T15:20:00Z",
+                    "state": "failed"
+                }
+            ],
+            "first_failing": 7000000213,
+            "prompt": "3 cart total tests fail since build 213 in the CI of example/shop. Please fix the cause.\n\nCommit 21592547 broke them: see line 48 of src/cart/total.ts, which it added. The cart now rounds each price before it adds them up. With several items, the total is a few cents off.\n\nWhat to do: Round the sum once, after all items are added up. The tests are right, so leave them as they are.\n\nCheck this against the code before you change anything. Then run tests/cart.spec.ts and tests/checkout.spec.ts to verify the fix."
+        }
+    ]
+}

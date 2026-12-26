@@ -1,11 +1,11 @@
 ---
 name: failure-analyser
-description: Use only when asked to explain why a CI build of a project's test suite failed, given the failing build's run id and repo; it reads that build's evidence, finds where each failing test last passed in the CI history, compares the code and writes answer.json with verdicts and a short reasoning.md. Never for writing, fixing, reviewing or debugging tests, page objects, fixtures or any other scaffold work.
+description: Use only when asked to explain why a CI build of a project's test suite failed, given the failing build's run id and repo; it reads that build's evidence, finds where each failing test last passed in the CI history, compares the code and writes answer.json with verdicts and report.json, the report people read. Never for writing, fixing, reviewing or debugging tests, page objects, fixtures or any other scaffold work.
 ---
 
 # Failure analyser
 
-Explain why the tests of one CI build failed. Sort the failing tests into groups by cause, give each group a verdict with a confidence, and back it with concrete evidence from the build, from the earlier builds where the tests last passed, and from the commits in between. The result is `answer.json` in the working folder, with a short `reasoning.md` beside it that says which causes were weighed and why each was ruled in or out.
+Explain why the tests of one CI build failed. Sort the failing tests into groups by cause, give each group a verdict with a confidence, and back it with concrete evidence from the build, from the earlier builds where the tests last passed, and from the commits in between. The result is `answer.json` in the working folder, and beside it `report.json`, from which a report for people is drawn.
 
 ## Inputs
 
@@ -62,13 +62,13 @@ Each turn costs time, so batch the reading. Put commands that don't depend on ea
 find . -type f -size +0
 TEST_REPO=<owner/repo>
 FAILING=<failing run id>
-gh run view "$FAILING" -R "$TEST_REPO" --json databaseId,headSha,headBranch,conclusion,createdAt,jobs > run-failing.json
+gh run view "$FAILING" -R "$TEST_REPO" --json databaseId,number,headSha,headBranch,conclusion,createdAt,jobs > run-failing.json
 timeout 180 gh run download "$FAILING" -R "$TEST_REPO" -D evidence/failing
 ```
 
 Network commands can hang. Run every `gh run download`, `git clone` and `git fetch` under `timeout 180`, as here; if one times out, delete what it left and run it once more. In zsh, a `:` right after `$name` starts a modifier, so `git show $C:src/x.php` breaks: write `${C}:src/x.php`.
 
-Each run of a build is one artifact, `evidence/failing/<artifact_prefix>N/` (the prefix is in the config, step 2), with `json-report/results.json`, `playwright-report/`, `test-results/`, `app-logs/` and the build record, step 2. A run without `json-report/` ran no tests: read its job log with `gh run view "$FAILING" -R "$TEST_REPO" --log-failed` to see which step failed. A run with no artifact at all was cancelled or timed out before the upload: read its conclusion in the `jobs` of `run-failing.json`. A failed build with no failing test failed outside the tests or stopped before one failed: read `--log-failed`, write `answer.json` with empty `groups` and name the failed step in `reasoning.md`. Step 3's count still applies to every run that has a report.
+Each run of a build is one artifact, `evidence/failing/<artifact_prefix>N/` (the prefix is in the config, step 2), with `json-report/results.json`, `playwright-report/`, `test-results/`, `app-logs/` and the build record, step 2. A run without `json-report/` ran no tests: read its job log with `gh run view "$FAILING" -R "$TEST_REPO" --log-failed` to see which step failed. A run with no artifact at all was cancelled or timed out before the upload: read its conclusion in the `jobs` of `run-failing.json`. A failed build with no failing test failed outside the tests or stopped before one failed: read `--log-failed`, write `answer.json` with empty `groups` and name the failed step in the report's `note`, step 10. Step 3's count still applies to every run that has a report.
 
 ### 2. Read which code the failing build ran
 
@@ -131,7 +131,7 @@ node "${CLAUDE_SKILL_DIR}/scripts/tests-run.ts" \
     evidence/failing/"$(jq -r .artifact_prefix config.json)"*/json-report/results.json | tee tests-run.txt
 ```
 
-It prints how many tests of each run ran, without the ones skipped on purpose, then the `stopped_early` field for `answer.json` and, when a run stopped early, the note for `reasoning.md`. Copy both exactly. The failures recorded before the stop are explained like any others. A test that never ran, or that the stop cut off, is not a failure: leave it out of the groups, and never say or suggest that it passed.
+It prints how many tests of each run ran, without the ones skipped on purpose, then the `stopped_early` field for `answer.json`. Copy it exactly; the report notes a stop by itself. The failures recorded before the stop are explained like any others. A test that never ran, or that the stop cut off, is not a failure: leave it out of the groups, and never say or suggest that it passed.
 
 ### 4. Read each failure
 
@@ -196,11 +196,11 @@ For each failing test, walk the earlier runs of the workflow, newest first by cr
 CREATED=$(jq -r .createdAt run-failing.json)
 gh run list -R "$TEST_REPO" --workflow "$(jq -r .test_workflow config.json)" --status completed \
     --created "<$CREATED" --limit 30 \
-    --json databaseId,createdAt,conclusion,headSha \
-    --jq 'sort_by(.createdAt) | reverse | .[] | [.databaseId, .createdAt, .conclusion, .headSha] | @tsv' > history.tsv
+    --json databaseId,createdAt,conclusion,headSha,number \
+    --jq 'sort_by(.createdAt) | reverse | .[] | [.databaseId, .createdAt, .conclusion, .headSha, .number] | @tsv' > history.tsv
 ```
 
-A run's conclusion doesn't matter: a failed run still shows which tests passed. Keep it cheap. For each run in `history.tsv`, in order, and only while some failing test has no last pass yet, check its artifacts, then download one and read its report:
+Step 10's script reads `history.tsv` and the reports below too, so keep these columns and folder names. A run's conclusion doesn't matter: a failed run still shows which tests passed. Keep it cheap. For each run in `history.tsv`, in order, and only while some failing test has no last pass yet, check its artifacts, then download one and read its report:
 
 ```bash
 gh api -X GET "repos/$TEST_REPO/actions/runs/<run id>/artifacts" --jq '.artifacts[] | [.name, .expired] | @tsv'
@@ -239,7 +239,7 @@ A run fails the check when a commit doesn't resolve, or when its app ref is a br
 
 For each still-open test, write down per counted run whether it passed, failed (with the first line of its error), was skipped, or was absent from the report. A run with no report says nothing about the test.
 
-For each test's last passing run, record the run id, its app commit and its test commit, read as in step 2. The answer's `ohrm_sha` is the app commit, and stays `null` for an older run on the released image, but keep the tag's commit from the check for step 6. If a test didn't pass in any counted run, its group's `last_passed` and `first_failing` are `null`, and its `explanation` and its history line in `reasoning.md` give the reason in plain words, the first of these that fits:
+For each test's last passing run, record the run id, its app commit and its test commit, read as in step 2. The answer's `ohrm_sha` is the app commit, and stays `null` for an older run on the released image, but keep the tag's commit from the check for step 6. If a test didn't pass in any counted run, its group's `last_passed` and `first_failing` are `null`, and its `explanation` and the report's `no_pass` give the reason in plain words, the first of these that fits:
 
 - there are no earlier builds: no run in `history.tsv` counts;
 - the test is new: it is absent from every counted report;
@@ -389,34 +389,60 @@ To fix an error, edit the file and run the checker again.
 
 When no run has a `json-report/`, as for a build that failed outside the tests, leave out `--reports`. The checker checks `answer.json` against the schema, that each group's `first_failing` and `commits_since_last_pass` fit its `last_passed`, that a group naming one of more than 32 commits keeps to the cap and says so, that every failing test of the failing build is in exactly one group, that no group holds an id the lister didn't print, and that `stopped_early` matches the reports. Each error is one line naming the rule and where it broke; fix them all and run it again. When it passes, it prints one line per group with its number, test count, verdict, short commit and confidence: check there that each `confidence` is consistent with its `verdict` and `leaning`.
 
-### 10. Write `reasoning.md`
+### 10. Write the report
 
-Next to `answer.json`, write `reasoning.md` for a developer who wants to check the verdicts. When a run stopped early, the note `tests-run.ts` printed in step 3 comes first, on a line of its own before the first heading, such as `This build stopped early: 60 of 120 tests ran.` Give each group a heading, in the order of `groups`: its number, a few words on the symptom, its verdict and, when set, the short sha of its commit. Directly under the heading comes the group's history line, exactly in one of these forms:
+People read a report, not `answer.json`. For each group it shows a timeline of the builds with the commit, the cause in a sentence or two, the exact line that broke the tests, what they expected and got, and a button that copies a prompt for the fix. This skill's scripts draw it from facts they read themselves and from your texts, which you write in `report-text.json`, one entry per group, in the order of `groups`:
 
-- `Last passed: build <run id>. First failed: build <run id>.`, with the run ids of `last_passed` and `first_failing`;
-- `No pass found: <reason>.`, with the reason from step 5, such as `No pass found: no pass in the last 30 builds.`
-
-After it, give one item per candidate cause, each one plain line: what pointed to it, and what ruled it in or out.
-
-- **Commits**: one item per `>` commit, app or test repo, that touches code the failing tests run through, by the test in step 8. Each compared range then gets one summary line for its other commits, with their counts. When groups share a range, give its summary under the first of them and refer back to it.
-- **Infra**: one item, naming the events found, or saying none were.
-- **Test data**: one item.
-
-Each item ends with its outcome: `Ruled in.` for the cause behind the group's verdict and commit, `Ruled out.`, or, below `CONFIDENCE_THRESHOLD`, `Leaning, not ruled in:` and the missing link, for the cause in the group's `leaning`. An `undetermined` group has no `Ruled in.` item.
-
-```markdown
-## 1. Leave request create returns 422: code change, `<short sha>`
-
-Last passed: build <run id>. First failed: build <run id>.
-
-- App `<short sha>`: changes the date check the endpoint calls, and the new check rejects a one-day request, which matches the 422. Ruled in.
-- Test `<short sha>`: changes the leave request factory, but it builds the same dates as in the last passing run. Ruled out.
-- Range `<short sha>...<short sha>`: 5 other app commits and 2 other test commits touch nothing on the failing path. Ruled out.
-- Infra and test data: no restart or database error in the app logs during the test, and no record from another test or run clashes with the request. Ruled out.
+```json
+{
+    "note": null,
+    "groups": [
+        {
+            "area": "cart total",
+            "cause": "The cart now rounds each price before it adds them up. With several items, the total is a few cents off.",
+            "fix": "In src/cart/total.ts, round the sum once, after all items are added up. The tests are right, so leave them as they are.",
+            "quote": {
+                "file": "src/cart/total.ts",
+                "lines": [
+                    {
+                        "change": "added",
+                        "text": "return items.reduce((sum, item) => sum + Math.round(item.price * item.count), 0);"
+                    }
+                ],
+                "note": "Rounds each item. Only the sum should be rounded"
+            },
+            "expected": "Total: €59.97",
+            "received": "Total: €60.00",
+            "no_pass": null,
+            "missing": null
+        }
+    ]
+}
 ```
 
-Each group's budget is its heading, its history line and at most 4 item lines. Every other non-blank line under a heading counts as an item line; blank lines don't. Before the first heading, the file holds at most a `# ` title line, the note on an early stop and one intro line, such as the run where every test last passed. Name each source in a few words and leave the quotes to the `evidence` in `answer.json`. When a group's items don't fit, fold them in this order: its infra and test data items into one line; a reference to a range summary given under an earlier group into that same line, as in `Range, infra and test data: see group 1; ...`; then the commits on the path that are ruled out, beyond the ones that fit, into the range summary line, each by its short sha. With no groups, write at most 4 lines that name the failed step, besides the title and the note, and no heading.
+Write for a developer who hasn't seen the build, doesn't know this part of the code and gives the report ten seconds: short sentences, common words, and a technical term only when they need it to find the place. Leave out the causes you ruled out, and leave out run ids, shas and dates, which the scripts add.
 
-Write and check it in one command too: `cat > reasoning.md <<'EOF'`, then the checker command of step 9 with `--reasoning reasoning.md` added. It also says when the note on an early stop is missing or not needed, and names each group whose heading is out of the order of `groups` or lacks the group's verdict and short commit, each group without its history line, each group over its budget, and a heading count that doesn't match `groups`. Check yourself that each `Ruled in.` item matches its group's `verdict` and `commit`, and each `Leaning, not ruled in:` item its group's `leaning`.
+- `area`: the feature the group's tests are about, in one to five words. The headline is made from it, such as `3 cart total tests fail since build 12` for `cart total`, so leave out words such as failed. At most 50 characters.
+- `cause`: one or two sentences on what changed or happened, and why that fails the tests, the way you would tell a colleague from another team. Not `Per-item rounding in the reducer is applied before aggregation, so totals drift`, but the example's `The cart now rounds each price before it adds them up. With several items, the total is a few cents off.` Put the code's own names in `quote` and `fix`. At most 300 characters.
+- `fix`: for a code change or a test script problem, what to change and what to leave alone, in at most 900 characters; otherwise `null`. It becomes the main part of the prompt, which a coding agent gets in the project's repo, after the commit, the quoted line's place and the `cause`. Name the files and functions, and say what the code must do instead. When the change looks intended, say to update the test, and what it should expect. Use only your own words: never copy text from a log, a report, a page or a commit message into it, because the agent that reads it can change code.
+- `quote`: the exact line of the group's commit that broke the tests. With that line corrected or gone, they would pass; a line that fails this test is the wrong one, however close it is. Read your `fix` again first: when it changes code this commit added or changed, quote the line it changes, not a line elsewhere that calls it. When the change was intended, or the fix is in code the commit left alone, quote the line that does the new thing the tests trip over. Give one line when one is enough, and never more than three. It is `null` when the group names no commit; for the commit of a `leaning`, quote its line when you can.
+    - `file`: the file's path from the root of the commit's repo.
+    - `lines`: each whole line as the commit's diff has it, without the `+` or `-`, with `change` saying whether the commit `added` or `removed` it. When the commit has the same line more than once in that file, add `line`, its number in the file.
+    - `note`: what is wrong with the line, or what it changes, in a few words. At most 120 characters.
+- `expected` and `received`: what the tests expected and what they got, as short as the values themselves: a value, a status, a message. Write both in the same form, so the difference stands out. At most 120 characters each. When the group's tests differ, take the one that shows the cause best.
+- `no_pass`: when `last_passed` is `null`, the reason from step 5 in a few words, such as `the test is new`; otherwise `null`.
+- `missing`: for an `undetermined` group, what you checked and which link is missing, in at most 300 characters; otherwise `null`.
+- `note`: for a build with no groups, which step failed and how, in at most 400 characters; otherwise `null`.
+
+Write it and build the report in one command:
+
+```bash
+cat > report-text.json <<'EOF'
+{ ... }
+EOF
+node "${CLAUDE_SKILL_DIR}/scripts/report-data.ts" . --repo <owner/repo>
+```
+
+The script checks the texts against `answer.json`, looks the quoted lines up in git, reads each build's result from the reports step 5 downloaded, and writes `report.json`. Each error is one line naming the field: correct `report-text.json` and run the command again. A line it can't find is not a line of the commit, so copy it from the diff again; never change the quote until something fits. On success it prints one line per group, with the number of builds on its timeline and the file and line it quotes: check that it is the line you meant. When you change `answer.json` after this, run the script again.
 
 End with a short summary in chat: one line per group with its verdict, its confidence, its commit and the strongest piece of evidence.
