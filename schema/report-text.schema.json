@@ -53,7 +53,7 @@
                     ]
                 },
                 "quote": {
-                    "description": "The exact lines of the group's commit that broke the tests: the wrong ones, not a call to them. Null when no commit is named.",
+                    "description": "The exact lines of the group's commit that broke the tests: with them corrected or gone, the tests would pass. Null when no commit is named.",
                     "anyOf": [{ "$ref": "#/$defs/quote" }, { "type": "null" }]
                 },
                 "expected": {
