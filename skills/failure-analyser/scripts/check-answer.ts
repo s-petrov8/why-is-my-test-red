@@ -2,15 +2,13 @@
  * Checks an analyser answer against the answer.json contract,
  * schema/answer.schema.json. With the failing build's reports it also checks
  * that every failing test is in exactly one group and that `stopped_early`
- * holds the runs that stopped early, and with reasoning.md that the file has
- * one heading and history line per group, fits its line budget and notes a
- * stop. It always checks that each group's builds are in order, and the
- * confidence cap of a group that names one of many commits. On success it
- * prints one line per group: number, test count, verdict, short commit and
- * confidence.
+ * holds the runs that stopped early. It always checks that each group's builds
+ * are in order, and the confidence cap of a group that names one of many
+ * commits. On success it prints one line per group: number, test count,
+ * verdict, short commit and confidence.
  *
  * Usage: node skills/failure-analyser/scripts/check-answer.ts <answer.json>
- *            [--reports <json-report/results.json> ...] [--reasoning <reasoning.md>]
+ *            [--reports <json-report/results.json> ...]
  */
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
@@ -19,7 +17,6 @@ import { failingTestIds, parseReport } from './failing-tests.ts';
 import {
     countTests,
     runNumber,
-    STOPPED_NOTE_START,
     stoppedRuns,
     type StoppedRun,
     type TestCount,
@@ -37,12 +34,6 @@ export const ANSWER_SCHEMA_URL = new URL(
 /** The contract version this checker validates, the schema's `schema_version`. */
 export const ANSWER_SCHEMA_VERSION = 2;
 
-/** The most lines reasoning.md may give its introduction, besides a `# ` title. */
-export const INTRO_LINES = 1;
-
-/** The most item lines reasoning.md may give one group under its heading. */
-export const ITEM_LINES_PER_GROUP = 4;
-
 /** The most commits since the last pass the analyser was tested with. */
 export const TESTED_COMMITS = 32;
 
@@ -50,7 +41,7 @@ export const TESTED_COMMITS = 32;
 export const MANY_COMMITS_CONFIDENCE = 0.85;
 
 const USAGE =
-    'Usage: node skills/failure-analyser/scripts/check-answer.ts <answer.json> [--reports <json-report/results.json> ...] [--reasoning <reasoning.md>]\n';
+    'Usage: node skills/failure-analyser/scripts/check-answer.ts <answer.json> [--reports <json-report/results.json> ...]\n';
 
 // Compiled at load, so a schema with a keyword the validator doesn't check
 // fails every run, whatever the answer.
@@ -154,7 +145,7 @@ function text(value: unknown): string | undefined {
     return typeof value === 'string' ? value : undefined;
 }
 
-/** Names group `index` (from 0) as reasoning.md numbers it and as answer.json indexes it. */
+/** Names group `index` (from 0) by its number from 1 and as answer.json indexes it. */
 function groupName(index: number): string {
     return `group ${index + 1} (groups[${index}])`;
 }
@@ -328,188 +319,6 @@ export function stoppedErrors(
     return errors;
 }
 
-const HEADING = /^## /;
-const TITLE = /^# /;
-const SHORT_SHA = /\b[0-9a-f]{7,40}\b/g;
-/** How a group's history line starts, with a last pass and without one. */
-const LAST_PASSED = 'Last passed:';
-const NO_PASS = 'No pass found:';
-
-interface Section {
-    heading: string;
-    /** The group's history line, when it is the first line under the heading. */
-    history?: string;
-    items: number;
-}
-
-/**
- * Lists how reasoning.md breaks its layout: an optional `# ` title, a note when
- * the build stopped early and at most one intro line, then one `## ` heading
- * per group, numbered from 1 in the order of `groups`, naming the group's
- * verdict and the short sha of its commit when it has one, each followed by the
- * group's history line and at most ITEM_LINES_PER_GROUP item lines. Blank lines don't
- * count. With no groups, the file holds at most ITEM_LINES_PER_GROUP lines
- * besides the title and the note.
- * @param reasoning - the text of reasoning.md
- * @param answer - the parsed answer.json
- * @returns one message per broken rule
- */
-export function reasoningErrors(reasoning: string, answer: unknown): string[] {
-    const groups = groupViews(answer);
-    const lines = reasoning
-        .split(/\r?\n/)
-        .map((line, i) => ({ line, number: i + 1 }))
-        .filter(({ line }) => line.trim() !== '');
-    if (lines.length > 0 && TITLE.test(lines[0].line)) lines.shift();
-
-    const errors: string[] = [];
-    const firstHeading = lines.findIndex(({ line }) => HEADING.test(line));
-    const note = lines.findIndex(
-        ({ line }, i) =>
-            line.startsWith(STOPPED_NOTE_START) &&
-            (firstHeading === -1 || i < firstHeading)
-    );
-    const noteText = note === -1 ? '' : lines.splice(note, 1)[0].line;
-    errors.push(...noteErrors(noteText, stoppedViews(answer)));
-
-    if (groups.length === 0) {
-        if (lines.some(({ line }) => HEADING.test(line))) {
-            errors.push(
-                'reasoning headings: the answer has no groups, so the file has no "## " heading.'
-            );
-        }
-        if (lines.length > ITEM_LINES_PER_GROUP) {
-            errors.push(
-                `reasoning budget: with no groups, the file holds at most ${ITEM_LINES_PER_GROUP} lines besides the title and the note on an early stop; it has ${lines.length}.`
-            );
-        }
-        return errors;
-    }
-
-    const sections: Section[] = [];
-    let introLines = 0;
-    for (const { line, number } of lines) {
-        if (HEADING.test(line)) {
-            sections.push({ heading: line, items: 0 });
-        } else if (sections.length > 0) {
-            const section = sections[sections.length - 1];
-            const isHistory =
-                line.startsWith(LAST_PASSED) || line.startsWith(NO_PASS);
-            if (isHistory && !section.history && section.items === 0) {
-                section.history = line.trim();
-            } else {
-                section.items += 1;
-            }
-        } else if (++introLines > INTRO_LINES) {
-            errors.push(
-                `reasoning layout: line ${number} is one line too many before the first "## " heading, where only a "# " title and ${INTRO_LINES} intro line may come.`
-            );
-        }
-    }
-
-    if (sections.length !== groups.length) {
-        const found = sections.map((s) => headingNumber(s.heading) ?? '?');
-        errors.push(
-            `reasoning headings: ${sections.length} "## " headings for ${groups.length} groups (numbers found: ${found.join(', ') || 'none'}); give each group one, numbered 1 to ${groups.length}.`
-        );
-    } else {
-        sections.forEach((section, i) => {
-            errors.push(...headingErrors(section.heading, groups[i], i));
-            errors.push(...historyLineErrors(section.history, groups[i], i));
-        });
-    }
-
-    sections.forEach((section, i) => {
-        if (section.items > ITEM_LINES_PER_GROUP) {
-            const name =
-                sections.length === groups.length
-                    ? groupName(i)
-                    : `heading ${i + 1}`;
-            errors.push(
-                `reasoning budget: ${name} has ${section.items} item lines; the budget is ${ITEM_LINES_PER_GROUP} under its heading.`
-            );
-        }
-    });
-    return errors;
-}
-
-/** Lists what the note about an early stop lacks, or that it isn't needed. */
-function noteErrors(note: string, stopped: StoppedRun[]): string[] {
-    if (stopped.length === 0) {
-        return note
-            ? [
-                  'reasoning note: the file says the build stopped early, but stopped_early is empty.',
-              ]
-            : [];
-    }
-    return stopped
-        .map(({ tests_ran, tests_total }) => `${tests_ran} of ${tests_total}`)
-        .filter((numbers) => !new RegExp(`\\b${numbers}\\b`).test(note))
-        .map(
-            (numbers) =>
-                `reasoning note: no line before the first "## " heading starts with "${STOPPED_NOTE_START}" and gives "${numbers}".`
-        );
-}
-
-/** Lists how a group's history line differs from the builds of the group. */
-function historyLineErrors(
-    line: string | undefined,
-    { lastPassed, firstFailing }: GroupView,
-    index: number
-): string[] {
-    const where = `reasoning history: the first line under ${groupName(index)}'s heading`;
-    if (lastPassed === undefined) {
-        const reason = line?.startsWith(NO_PASS)
-            ? line.slice(NO_PASS.length).trim()
-            : '';
-        return reason
-            ? []
-            : [`${where} doesn't start with "${NO_PASS}" and the reason.`];
-    }
-    // historyErrors names a missing first failing build.
-    if (firstFailing === undefined) return [];
-    const wanted = `${LAST_PASSED} build ${lastPassed}. First failed: build ${firstFailing}.`;
-    return line === wanted ? [] : [`${where} isn't "${wanted}"`];
-}
-
-function headingNumber(heading: string): number | undefined {
-    const match = /^## (\d+)\./.exec(heading);
-    return match ? Number(match[1]) : undefined;
-}
-
-function headingErrors(
-    heading: string,
-    group: GroupView,
-    index: number
-): string[] {
-    const errors: string[] = [];
-    const name = groupName(index);
-    const number = headingNumber(heading);
-    if (number !== index + 1) {
-        errors.push(
-            `reasoning headings: ${name}'s heading "${heading}" starts with ${number === undefined ? 'no "## <number>."' : `number ${number}`}; it is "## ${index + 1}." in the order of groups.`
-        );
-    }
-    const lower = heading.toLowerCase();
-    if (group.verdict && !lower.includes(group.verdict)) {
-        errors.push(
-            `reasoning headings: ${name}'s heading doesn't name its verdict, "${group.verdict}".`
-        );
-    }
-    if (group.commit) {
-        const commit = group.commit;
-        const named = (lower.match(SHORT_SHA) ?? []).some((sha) =>
-            commit.startsWith(sha)
-        );
-        if (!named) {
-            errors.push(
-                `reasoning headings: ${name}'s heading doesn't name its commit, "${commit.slice(0, 9)}".`
-            );
-        }
-    }
-    return errors;
-}
-
 /**
  * Lays out one line per group: its number, test count, verdict, short commit
  * and confidence. An undetermined group shows its leaning and the leaning's
@@ -551,7 +360,6 @@ export function groupTable(answer: unknown): string {
 interface Args {
     answer: string;
     reports: string[];
-    reasoning?: string;
 }
 
 function parseArgs(argv: string[]): Args | undefined {
@@ -563,13 +371,6 @@ function parseArgs(argv: string[]): Args | undefined {
             while (i + 1 < argv.length && !argv[i + 1].startsWith('--')) i++;
             if (i + 1 === start) return undefined;
             args.reports.push(...argv.slice(start, i + 1));
-        } else if (arg === '--reasoning') {
-            const file = argv[i + 1];
-            if (!file || file.startsWith('--') || args.reasoning) {
-                return undefined;
-            }
-            args.reasoning = file;
-            i++;
         } else if (!arg.startsWith('--') && !args.answer) {
             args.answer = arg;
         } else {
@@ -608,15 +409,6 @@ function main(argv: string[]): number {
             return 2;
         }
     }
-    let reasoning: string | undefined;
-    if (args.reasoning) {
-        try {
-            reasoning = readFileSync(args.reasoning, 'utf8');
-        } catch (error) {
-            process.stderr.write(`${message(error)}\n`);
-            return 2;
-        }
-    }
 
     let answer: unknown;
     try {
@@ -636,7 +428,6 @@ function main(argv: string[]): number {
                   ...stoppedErrors(answer, counts),
               ]
             : []),
-        ...(reasoning === undefined ? [] : reasoningErrors(reasoning, answer)),
     ];
     if (schemaErrors.length > 0) {
         process.stderr.write(
@@ -645,7 +436,7 @@ function main(argv: string[]): number {
     }
     if (ruleErrors.length > 0) {
         process.stderr.write(
-            `${[args.answer, args.reasoning].filter(Boolean).join(' and ')} break these rules:\n- ${ruleErrors.join('\n- ')}\n`
+            `${args.answer} breaks these rules:\n- ${ruleErrors.join('\n- ')}\n`
         );
     }
     if (schemaErrors.length > 0 || ruleErrors.length > 0) return 1;
@@ -659,11 +450,6 @@ function main(argv: string[]): number {
         if (stopped > 0) {
             lines.push(`${stopped} of ${counts.size} run(s) stopped early.`);
         }
-    }
-    if (args.reasoning) {
-        lines.push(
-            `${args.reasoning} has one heading per group, each with its history line and at most ${ITEM_LINES_PER_GROUP} item lines.`
-        );
     }
     process.stdout.write(`${lines.join('\n')}\n${groupTable(answer)}\n`);
     return 0;

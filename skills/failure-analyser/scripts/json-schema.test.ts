@@ -21,8 +21,8 @@ void describe('validate', () => {
 
     void it('refuses a schema keyword it does not check', () => {
         assert.throws(
-            () => validate({ type: 'string', maxLength: 3 }, 'abc'),
-            /unsupported keyword maxLength/
+            () => validate({ type: 'string', format: 'email' }, 'abc'),
+            /unsupported keyword format/
         );
     });
 
@@ -69,6 +69,21 @@ void describe('validate', () => {
         const list = { type: 'array', items: { type: 'string' } };
         assert.deepEqual(validate(list, []), []);
         assert.deepEqual(validate(list, ['a', 2]), ['[1] is 2, not string.']);
+    });
+
+    void it('refuses a text or a list over its limit', () => {
+        const short = { type: 'string', maxLength: 3 };
+        assert.deepEqual(validate(short, 'abc'), []);
+        // An emoji is one character, though it takes two code units.
+        assert.deepEqual(validate(short, 'ab🔶'), []);
+        assert.deepEqual(validate(short, 'abcd'), [
+            'the answer has 4 characters, more than 3.',
+        ]);
+        const few = { type: 'array', maxItems: 1 };
+        assert.deepEqual(validate(few, [1]), []);
+        assert.deepEqual(validate(few, [1, 2]), [
+            'the answer has 2 items, more than 1.',
+        ]);
     });
 
     void it('names a missing required property', () => {

@@ -1,8 +1,7 @@
 /**
  * Counts how many tests of each run of a build ran, from the Playwright JSON
  * reports, and tells which runs stopped early. It prints one line per run,
- * then the answer's `stopped_early` field, then, when a run stopped early, the
- * note reasoning.md starts with.
+ * then the answer's `stopped_early` field.
  *
  * Usage: node skills/failure-analyser/scripts/tests-run.ts <json-report/results.json> ...
  */
@@ -10,9 +9,6 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { reportTests, type ReportTest } from './history-outcomes.ts';
-
-/** How the note in reasoning.md about a build that stopped early starts. */
-export const STOPPED_NOTE_START = 'This build stopped early:';
 
 /** How many tests of a run ran, out of those not skipped on purpose. */
 export interface TestCount {
@@ -83,16 +79,18 @@ export function stoppedRuns(counts: Map<number, TestCount>): StoppedRun[] {
 }
 
 /**
- * Writes the note for a build that stopped early. A build of several runs
- * names the runs that stopped.
+ * Writes the report's note for a build that stopped early. A build of several
+ * runs names the runs that stopped.
+ * @param stopped - the answer's `stopped_early`
+ * @param runs - how many runs of the build have a report
  */
-function stoppedNote(stopped: StoppedRun[], runs: number): string {
+export function stoppedNote(stopped: StoppedRun[], runs: number): string {
     const parts = stopped.map(({ run, tests_ran, tests_total }) =>
         runs === 1
             ? `${tests_ran} of ${tests_total} tests ran`
             : `run ${run} ran ${tests_ran} of ${tests_total} tests`
     );
-    return `${STOPPED_NOTE_START} ${parts.join(', ')}.`;
+    return `This build stopped early: ${parts.join(', ')}.`;
 }
 
 function main(argv: string[]): number {
@@ -119,7 +117,6 @@ function main(argv: string[]): number {
         ([run, { ran, total }]) => `run ${run}: ${ran} of ${total} tests ran`
     );
     lines.push(`"stopped_early": ${JSON.stringify(stopped)}`);
-    if (stopped.length > 0) lines.push(stoppedNote(stopped, counts.size));
     process.stdout.write(`${lines.join('\n')}\n`);
     return 0;
 }
