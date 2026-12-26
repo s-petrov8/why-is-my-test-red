@@ -274,7 +274,7 @@ People read a report, drawn from `answer.json`, facts from git and the builds, a
 - for an undetermined group, what is missing;
 - for a code change or a test script problem, a button that copies a prompt for the fix.
 
-It takes three files to make, all in the analyser's working folder or drawn from it:
+It is made in three steps:
 
 1. **`report-text.json`**, the analyser's texts, one entry per group in the order of `groups`. Its contract is `schema/report-text.schema.json`, and `SKILL.md` says how to write each field.
 2. **`report.json`**, everything the report shows. Its contract is `schema/report.schema.json`. The analyser runs `report-data.ts` to make it:
