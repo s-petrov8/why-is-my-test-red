@@ -2,7 +2,7 @@
 
 A Claude Code plugin that explains why a CI build's Playwright tests failed. It groups the failing tests by cause and gives each group a verdict, a confidence and evidence from the build's test output and application logs, the CI history and the commits between the last passing build and the failing one.
 
-For each cause you get a card with a timeline of the builds, the commit and its exact line that broke the tests, what the tests expected and got, and a button that copies a prompt for the fix.
+For each cause you get a card with a timeline of the builds, the commit and its exact line that broke the tests, what the tests expected and got, and a button that copies a prompt for the fix. With several causes, an overview at the top shows what broke when.
 
 `analyser/README.md` describes the analyser, its config, the evidence a build uploads, the answer format and how it is evaluated. An example project that uses it, a Playwright suite against OrangeHRM, lives in [s-petrov8/orangehrm](https://github.com/s-petrov8/orangehrm) under `e2e/`.
 

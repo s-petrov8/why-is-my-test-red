@@ -94,7 +94,7 @@
                 }
             ],
             "first_failing": 7000000213,
-            "prompt": "3 cart total tests fail since build 213 in the CI of example/shop. Please fix the cause.\n\nCommit 21592547 broke them: see line 48 of src/cart/total.ts, which it added. The cart now rounds each price before it adds them up. With several items, the total is a few cents off.\n\nWhat to do: Round the sum once, after all items are added up. The tests are right, so leave them as they are.\n\nCheck this against the code before you change anything. Then run tests/cart.spec.ts and tests/checkout.spec.ts to verify the fix."
+            "prompt": "Cart total: 3 tests fail since build 213 in the CI of example/shop. Please fix the cause.\n\nCommit 21592547 broke them: see line 48 of src/cart/total.ts, which it added. The cart now rounds each price before it adds them up. With several items, the total is a few cents off.\n\nWhat to do: Round the sum once, after all items are added up. The tests are right, so leave them as they are.\n\nCheck this against the code before you change anything. Then run tests/cart.spec.ts and tests/checkout.spec.ts to verify the fix."
         }
     ]
 }

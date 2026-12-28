@@ -274,6 +274,8 @@ People read a report, drawn from `answer.json`, facts from git and the builds, a
 - for an undetermined group, what is missing;
 - for a code change or a test script problem, a button that copies a prompt for the fix.
 
+The cards go from the oldest problem to the newest. A report with three groups or more starts with an overview of what broke when: a row for each group and a column for each build, with the marks of the timelines. On the web page, a row leads to its card. On the CI run page, the details of each group are folded away under the overview.
+
 It is made in three steps:
 
 1. **`report-text.json`**, the analyser's texts, one entry per group in the order of `groups`. Its contract is `schema/report-text.schema.json`, and `SKILL.md` says how to write each field.
