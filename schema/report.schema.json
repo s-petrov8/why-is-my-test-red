@@ -1,0 +1,188 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "title": "Failure analyser report",
+    "description": "report.json: everything the report on one failed build shows. report-data.ts writes it, and report-page.ts turns it into the web page and the text for the run page. It holds no links: report-page.ts builds each one from a repo, a run id, a commit and a file.",
+    "type": "object",
+    "required": ["repo", "failing_build", "stopped_early", "note", "groups"],
+    "additionalProperties": false,
+    "properties": {
+        "repo": {
+            "description": "The repo whose builds these are, as owner/repo.",
+            "$ref": "#/$defs/repo"
+        },
+        "failing_build": { "$ref": "#/$defs/build" },
+        "stopped_early": {
+            "description": "The note on a build that stopped early, such as `This build stopped early: 60 of 120 tests ran.`",
+            "$ref": "#/$defs/textOrNull"
+        },
+        "note": {
+            "description": "For a build with no groups: which step failed.",
+            "$ref": "#/$defs/textOrNull"
+        },
+        "groups": { "type": "array", "items": { "$ref": "#/$defs/group" } }
+    },
+    "$defs": {
+        "repo": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"
+        },
+        "text": { "type": "string", "minLength": 1 },
+        "textOrNull": {
+            "anyOf": [{ "$ref": "#/$defs/text" }, { "type": "null" }]
+        },
+        "date": {
+            "description": "A date and time with its zone.",
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?(Z|[+-]\\d{2}:\\d{2})$"
+        },
+        "build": {
+            "description": "One build and how the group's tests did in it: `other cause` when they failed for another reason than the group's, `no result` when they were skipped, cut off or not in its report.",
+            "type": "object",
+            "required": ["run_id", "number", "created_at", "state"],
+            "additionalProperties": false,
+            "properties": {
+                "run_id": { "type": "integer", "minimum": 1 },
+                "number": {
+                    "description": "The build's number on GitHub, or null when it isn't known.",
+                    "anyOf": [
+                        { "type": "integer", "minimum": 1 },
+                        { "type": "null" }
+                    ]
+                },
+                "created_at": {
+                    "anyOf": [{ "$ref": "#/$defs/date" }, { "type": "null" }]
+                },
+                "state": {
+                    "enum": ["passed", "failed", "other cause", "no result"]
+                }
+            }
+        },
+        "group": {
+            "type": "object",
+            "required": [
+                "area",
+                "tests",
+                "verdict",
+                "confidence",
+                "flake",
+                "leaning",
+                "cause",
+                "commit",
+                "quote",
+                "expected",
+                "received",
+                "builds",
+                "first_failing",
+                "no_pass",
+                "missing",
+                "prompt"
+            ],
+            "additionalProperties": false,
+            "properties": {
+                "area": { "$ref": "#/$defs/text" },
+                "tests": {
+                    "type": "array",
+                    "minItems": 1,
+                    "items": { "$ref": "#/$defs/text" }
+                },
+                "verdict": {
+                    "enum": [
+                        "code change",
+                        "test script problem",
+                        "infra problem",
+                        "undetermined"
+                    ]
+                },
+                "confidence": { "type": "number", "minimum": 0, "maximum": 1 },
+                "flake": { "type": "boolean" },
+                "leaning": {
+                    "description": "The verdict an undetermined group leans towards.",
+                    "$ref": "#/$defs/textOrNull"
+                },
+                "cause": { "$ref": "#/$defs/text" },
+                "commit": {
+                    "description": "The commit the group names, or its leaning does.",
+                    "anyOf": [{ "$ref": "#/$defs/commit" }, { "type": "null" }]
+                },
+                "quote": {
+                    "anyOf": [{ "$ref": "#/$defs/quote" }, { "type": "null" }]
+                },
+                "expected": { "$ref": "#/$defs/text" },
+                "received": { "$ref": "#/$defs/text" },
+                "builds": {
+                    "description": "From the last passed build, when there is one, to the failing one, oldest first.",
+                    "type": "array",
+                    "minItems": 1,
+                    "items": { "$ref": "#/$defs/build" }
+                },
+                "first_failing": {
+                    "description": "The run id of the first build that failed for the group's cause.",
+                    "anyOf": [
+                        { "type": "integer", "minimum": 1 },
+                        { "type": "null" }
+                    ]
+                },
+                "no_pass": { "$ref": "#/$defs/textOrNull" },
+                "missing": { "$ref": "#/$defs/textOrNull" },
+                "prompt": {
+                    "description": "The prompt the report's button copies.",
+                    "$ref": "#/$defs/textOrNull"
+                }
+            }
+        },
+        "commit": {
+            "type": "object",
+            "required": ["sha", "repo", "date", "first_build", "out_of"],
+            "additionalProperties": false,
+            "properties": {
+                "sha": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
+                "repo": {
+                    "description": "The commit's repo on GitHub, or null when it is somewhere else.",
+                    "anyOf": [{ "$ref": "#/$defs/repo" }, { "type": "null" }]
+                },
+                "date": { "$ref": "#/$defs/date" },
+                "first_build": {
+                    "description": "The run id of the first build that has the commit, or null when no build's code is known to have it.",
+                    "anyOf": [
+                        { "type": "integer", "minimum": 1 },
+                        { "type": "null" }
+                    ]
+                },
+                "out_of": {
+                    "description": "How many commits came after the last passed build.",
+                    "anyOf": [
+                        { "type": "integer", "minimum": 0 },
+                        { "type": "null" }
+                    ]
+                }
+            }
+        },
+        "quote": {
+            "type": "object",
+            "required": ["file", "lines", "note"],
+            "additionalProperties": false,
+            "properties": {
+                "file": { "$ref": "#/$defs/text" },
+                "lines": {
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {
+                        "type": "object",
+                        "required": ["change", "line", "text"],
+                        "additionalProperties": false,
+                        "properties": {
+                            "change": { "enum": ["added", "removed"] },
+                            "line": {
+                                "description": "Its number in the file after the commit, or before it for a removed line.",
+                                "type": "integer",
+                                "minimum": 1
+                            },
+                            "text": { "$ref": "#/$defs/text" }
+                        }
+                    }
+                },
+                "note": { "$ref": "#/$defs/text" }
+            }
+        }
+    }
+}

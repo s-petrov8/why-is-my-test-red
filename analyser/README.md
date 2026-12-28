@@ -20,18 +20,22 @@ skills/failure-analyser/
     SKILL.md             the analyser's method
     scripts/             the scripts the skill runs, with their unit tests
 schema/
-    answer.schema.json   the answer.json contract
+    answer.schema.json       the answer.json contract
+    report-text.schema.json  the contract for the analyser's texts in the report
+    report.schema.json       the contract for everything the report shows
 ```
 
 - `skills/failure-analyser/scripts/failing-tests.ts`: prints the id of every failing test in a Playwright JSON report.
-- `skills/failure-analyser/scripts/tests-run.ts`: counts how many tests of each run ran, and prints the answer's `stopped_early` field and the note for `reasoning.md`.
+- `skills/failure-analyser/scripts/tests-run.ts`: counts how many tests of each run ran, and prints the answer's `stopped_early` field.
 - `skills/failure-analyser/scripts/source-lines.ts`: prints each failing test's error and the test code around each stack frame.
 - `skills/failure-analyser/scripts/log-windows.ts`: lays out one run's app logs against its tests: the timeline with stretches of failures, restart and shutdown lines, and each failing test's log window.
 - `skills/failure-analyser/scripts/trace-requests.ts`: lists a Playwright trace's requests from every context in time order.
 - `skills/failure-analyser/scripts/history-outcomes.ts`: prints each failing test's outcome in an earlier run's report.
 - `skills/failure-analyser/scripts/test-root.ts`: prints the Playwright config's folder in the test repo, the prefix that turns a test id's spec path into a repo path.
 - `skills/failure-analyser/scripts/config.ts`: prints a project's analyser config, `.github/why-is-my-test-red.yml`, as JSON.
-- `skills/failure-analyser/scripts/check-answer.ts`: checks an `answer.json` against the answer schema, `schema/answer.schema.json`, with the small validator in `json-schema.ts` beside it; given the failing build's reports and `reasoning.md`, also that every failing test is in exactly one group, that the runs that stopped early are named, and that `reasoning.md` has one heading per group within its line budget.
+- `skills/failure-analyser/scripts/check-answer.ts`: checks an `answer.json` against the answer schema, `schema/answer.schema.json`, with the small validator in `json-schema.ts` beside it; given the failing build's reports, also that every failing test is in exactly one group and that the runs that stopped early are named.
+- `skills/failure-analyser/scripts/report-data.ts`: checks the analyser's texts for the report, finds the quoted lines in git and writes `report.json`.
+- `skills/failure-analyser/scripts/report-page.ts`: draws `report.json` as a web page and as the text for the CI run page.
 - `*.test.ts`: unit tests for all of them, run with `npm test`.
 
 The skill runs its scripts from the plugin, as `${CLAUDE_SKILL_DIR}/scripts/<name>.ts`. Claude Code fills in that path when a session loads the skill with the Skill tool. The agent's own text names the plugin root as `${CLAUDE_PLUGIN_ROOT}`, which Claude Code fills in, and tells the agent to use it wherever the skill's text still holds the placeholder, as it does when the agent reads `SKILL.md` with the Read tool or gets the skill preloaded. Neither variable is set in the shell. From the repo it analyses, the analyser takes only the config.
@@ -119,7 +123,7 @@ Opus 5.5 needs Claude Code 2.1.280 or later; the workflow installs 2.1.341.
 
 The project sets the secret `ANTHROPIC_API_KEY` and, optionally, the variables `ANALYSER_MODEL` and `ANALYSER_BASE_URL`.
 
-The workflow analyses a run of the calling repo, through `gh` with the job's own token, so the listener's job grants `actions: read` and `contents: read`. It checks out this plugin at the commit the caller pinned, read from `job.workflow_repository` and `job.workflow_sha`, so a project on `v0.2.0` runs `v0.2.0`'s skill. The answer goes only to the run: `answer.json`, `reasoning.md` and the agent log in the artifact `analysis-<run_id>`, and `reasoning.md` in the job summary. The workflow runs `check-answer.ts` on the answer with the failing build's reports and `reasoning.md`, when they exist. An answer that breaks a rule fails the job, with the errors in the summary and in `answer-check.txt` in the artifact.
+The workflow analyses a run of the calling repo, through `gh` with the job's own token, so the listener's job grants `actions: read` and `contents: read`. It checks out this plugin at the commit the caller pinned, read from `job.workflow_repository` and `job.workflow_sha`, so a project on `v0.2.0` runs `v0.2.0`'s skill. The answer goes only to the run. The job summary holds the short version of the report, described below, and links to the full one, the artifact `why-is-my-test-red-<run_id>.html`, which opens in the browser. `answer.json`, `report.json` and the agent log are in the artifact `analysis-<run_id>`. When the analyser wrote no report, the summary says so and gives what `answer.json` says of each group. The workflow runs `check-answer.ts` on the answer, with the failing build's reports when they exist. An answer that breaks a rule fails the job, with the errors in the summary and in `answer-check.txt` in the artifact.
 
 The agent's shell commands run without the API key or the subscription token: the step sets `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB`, which strips credentials from Claude Code's subprocesses and leaves `GH_TOKEN` in place for `gh` and `git`. On Linux it also runs every command in Claude Code's sandbox, so the workflow installs `bubblewrap` and `socat`, starts the agent in its working folder, the only folder the commands can write to, and allows network access only to GitHub's hosts and the blob storage its artifacts and logs come from.
 
@@ -190,17 +194,16 @@ One JSON file per failing build, `answer.json` in the analyser's working folder.
 node skills/failure-analyser/scripts/check-answer.ts answer.json
 ```
 
-checks the answer against the schema and that each group's `first_failing` fits its `last_passed`: both set or both `null`, newer than `last_passed`, and not newer than the failing build. It also checks that `commits_since_last_pass` is set exactly when `last_passed` is, and the 0.85 cap above 32 commits with its evidence line. It prints that the answer matches and one line per group, or exits 1 with one line per broken rule, each naming where in the answer it broke. `json-schema.ts` supports only the keywords the schema uses. It walks the whole schema once, when `check-answer.ts` loads, and refuses any other keyword anywhere in it, so no rule is skipped for an answer that happens not to reach it.
+checks the answer against the schema and that each group's `first_failing` fits its `last_passed`: both set or both `null`, newer than `last_passed`, and not newer than the failing build. It also checks that `commits_since_last_pass` is set exactly when `last_passed` is, and the 0.85 cap above 32 commits with its evidence line. It prints that the answer matches and one line per group, or exits 1 with one line per broken rule, each naming where in the answer it broke. `json-schema.ts` supports only the keywords this repo's schemas use. It walks the whole schema once, when the script that uses it loads, and refuses any other keyword anywhere in it, so no rule is skipped for a file that happens not to reach it.
 
-Two more options check the answer against the build and `reasoning.md`. The skill gives `--reports` right after writing `answer.json`, left out when no run has a report, and both once `reasoning.md` is written. The workflow gives each one whose files exist.
+One more option checks the answer against the build. The skill and the workflow give it whenever a run of the failing build has a report.
 
 ```bash
 node skills/failure-analyser/scripts/check-answer.ts answer.json \
-    --reports evidence/failing/<artifact prefix>*/json-report/results.json \
-    --reasoning reasoning.md
+    --reports evidence/failing/<artifact prefix>*/json-report/results.json
 ```
 
-`--reports` takes every run's report of the failing build and checks that each failing test, as `failing-tests.ts` lists it, is in exactly one group, that no group holds any other id, and that `stopped_early` holds the runs that stopped early with their numbers, as `tests-run.ts` counts them. A report's run number is the number that ends its artifact's name. `--reasoning` checks the layout of `reasoning.md`, below. Each broken rule is one line naming the rule and where it broke; a group is named by its number from 1, as in `reasoning.md`, and its index in `groups`. On success it prints one line per group: its number, test count, verdict (with the leaning for an undetermined group), short commit and confidence. Exit 2 means a usage error, or a report or `reasoning.md` that could not be read.
+`--reports` takes every run's report of the failing build and checks that each failing test, as `failing-tests.ts` lists it, is in exactly one group, that no group holds any other id, and that `stopped_early` holds the runs that stopped early with their numbers, as `tests-run.ts` counts them. A report's run number is the number that ends its artifact's name. Each broken rule is one line naming the rule and where it broke; a group is named by its number from 1 and its index in `groups`. On success it prints one line per group: its number, test count, verdict (with the leaning for an undetermined group), short commit and confidence. Exit 2 means a usage error, or a report that could not be read.
 
 The shape:
 
@@ -237,7 +240,7 @@ The shape:
 
 - `schema_version`: `2`.
 - `failing_build`: the run id of the build explained, as a number.
-- `stopped_early`: one entry for each run of the build in which at least one test didn't run, with the run number, the tests that ran and the tests in total; `[]` when every run was full. Tests skipped with `test.skip` or `test.fixme` are in neither number. A test didn't run when it has no result, or when its last result is `interrupted` or, without a skip annotation, `skipped`. The reason doesn't matter: a time limit, a maximum of failures, an interrupt, or a failed setup project or `beforeAll` hook that kept other tests from running. A run with no report has no entry, and `reasoning.md` names its failed step.
+- `stopped_early`: one entry for each run of the build in which at least one test didn't run, with the run number, the tests that ran and the tests in total; `[]` when every run was full. Tests skipped with `test.skip` or `test.fixme` are in neither number. A test didn't run when it has no result, or when its last result is `interrupted` or, without a skip annotation, `skipped`. The reason doesn't matter: a time limit, a maximum of failures, an interrupt, or a failed setup project or `beforeAll` hook that kept other tests from running. A run with no report has no entry.
 - `groups`: every failing test of the failing build, each in exactly one group. A group holds the tests that failed for one cause.
 - `verdict`: `code change`, `test script problem`, `infra problem` or `undetermined`.
 - `commit`: a full 40-character sha. For a code change, the app commit that broke the tests, always set; for a test script problem caused by a test-repo commit, that commit; otherwise `null`, and always `null` when the verdict is `infra problem` or `undetermined`.
@@ -259,9 +262,40 @@ The schema leaves out the 0.7 confidence rule: the scorer counts a group that br
 - **Infra problem**: something outside the code and the test broke it, such as the environment or a third-party service.
 - **Undetermined**: the evidence does not support any other verdict with a confidence of 0.7 or more.
 
-## Analyser reasoning
+## The report
 
-Beside `answer.json`, the analyser writes `reasoning.md`, in plain words. It has an optional `# ` title line, a note when the build stopped early, such as `This build stopped early: 60 of 120 tests ran.`, and at most one intro line, then one `## ` heading per group, numbered from 1 in the order of `groups`, with the group's verdict and the short sha of its commit. The line under each heading is the group's history, either `Last passed: build <run id>. First failed: build <run id>.` or `No pass found:` and the reason. Each group gets its heading, its history line and at most 4 item lines; blank lines don't count. When the items don't fit, infra and test data share a line, and ruled-out commits on the path beyond the budget go into the range summary line by short sha. A build with no groups gets the note, if it stopped early, and at most 4 lines naming the failed step. After the history line come the commits, app or test repo, that touch code the failing tests run through, one summary line with the counts of the other commits in each compared range, then the infra events found or none, then the test data. Each item says in one line what pointed to that cause and whether it was ruled in, ruled out or, below the 0.7 threshold, the group's leaning, with the missing link. `check-answer.ts --reasoning` checks the headings, the history lines, the budget and the note. It is for a person checking the verdicts; the scorer doesn't read it.
+People read a report, drawn from `answer.json`, facts from git and the builds, and a few short texts by the analyser. Each group is a card with:
+
+- what fails and since which build, the verdict and how sure the analyser is;
+- a timeline: a green dot for the last passed build, a diamond for the commit, and a red dot for each build that failed for the cause since, up to the failing one. A red ring is a build that failed for another reason, a grey ring one with no result for these tests. Dots and diamond link to their builds and commit. Only builds on the failing build's line of history are on it;
+- the cause in one or two sentences;
+- the exact line of the commit that broke the tests, linked to its place on the commit's page;
+- what the tests expected and what they got;
+- for an undetermined group, what is missing;
+- for a code change or a test script problem, a button that copies a prompt for the fix.
+
+It is made in three steps:
+
+1. **`report-text.json`**, the analyser's texts, one entry per group in the order of `groups`. Its contract is `schema/report-text.schema.json`, and `SKILL.md` says how to write each field.
+2. **`report.json`**, everything the report shows. Its contract is `schema/report.schema.json`. The analyser runs `report-data.ts` to make it:
+
+    ```bash
+    node skills/failure-analyser/scripts/report-data.ts <working folder> --repo <owner/repo>
+    ```
+
+    The script checks that the texts fit `answer.json`. It looks each quoted line up in the commit's own diff and takes the text and the line number from git, so a line that isn't in the commit is refused. It reads each build's result from the reports the analyser downloaded, and puts the prompt together. It exits 1 with one line per error, for the analyser to fix.
+
+3. **The report itself**, which `report-page.ts` draws with no AI, as a web page and as a short version for the CI run page:
+
+    ```bash
+    node skills/failure-analyser/scripts/report-page.ts report.json --html report.html --summary summary.md --report-url <the web page's address>
+    ```
+
+    GitHub's run page takes only Markdown and strips buttons, so the short version has the timeline, the line and both values, and links to the web page for the prompt. The web page is one file that loads nothing from elsewhere. The script checks `report.json` against its schema, escapes every text and builds every link itself, because the file comes out of the agent's sandbox.
+
+The prompt holds the analyser's own words and the names of commits, files and repos. It holds no text from logs, reports, pages or commit messages, because a coding agent that can change code will read it. It asks that agent to check the cause against the code first. There is none for an infra problem or an undetermined group.
+
+The CI job `sample-report` draws two made-up reports on every pull request of this repo, from `skills/failure-analyser/scripts/fixtures/report-page/`. The scorer reads only `answer.json`.
 
 ## Evaluation
 

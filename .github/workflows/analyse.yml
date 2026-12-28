@@ -3,10 +3,11 @@
 #
 #   uses: s-petrov8/why-is-my-test-red/.github/workflows/analyse.yml@v0.2.0
 #
-# It explains a failed run of the calling repo's suite and puts answer.json, reasoning.md and the
-# agent log in the artifact analysis-<run_id>, with reasoning.md in the job summary. It runs the
-# why-is-my-test-red plugin from the same commit as this file, so a project pinned to a release
-# runs that release's skill. The caller's job needs actions: read and contents: read.
+# It explains a failed run of the calling repo's suite. The job summary holds the short version of
+# the report and links to the full one, the web page why-is-my-test-red-<run_id>.html, which opens
+# in the browser. answer.json, report.json and the agent log are in the artifact analysis-<run_id>.
+# It runs the why-is-my-test-red plugin from the same commit as this file, so a project pinned to a
+# release runs that release's skill. The caller's job needs actions: read and contents: read.
 name: Analyse a failed build
 
 on:
@@ -171,7 +172,6 @@ jobs:
                   shopt -s nullglob
                   reports=("$WORK_DIR/evidence/failing/$prefix"*/json-report/results.json)
                   if [ "${#reports[@]}" -gt 0 ]; then args+=(--reports "${reports[@]}"); fi
-                  if [ -f "$WORK_DIR/reasoning.md" ]; then args+=(--reasoning "$WORK_DIR/reasoning.md"); fi
                   if node "$PLUGIN_DIR/skills/failure-analyser/scripts/check-answer.ts" "${args[@]}" > "$CHECK" 2>&1; then
                       cat "$CHECK"
                       rm "$CHECK"
@@ -188,21 +188,57 @@ jobs:
                       exit 1
                   fi
 
-            - name: Write the summary
+            # report.json comes out of the agent's sandbox, so the script checks it against its
+            # schema and escapes every text in it.
+            - name: Draw the report
+              id: draw
               if: ${{ !cancelled() }}
               run: |
-                  {
-                      echo "## Analysis of run [$RUN_ID]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$RUN_ID)"
-                      echo
-                      if [ -f "$WORK_DIR/reasoning.md" ]; then
-                          cat "$WORK_DIR/reasoning.md"
-                      else
-                          echo "The analyser wrote no reasoning.md. See the agent log in the artifact."
-                      fi
-                  } >> "$GITHUB_STEP_SUMMARY"
+                  page="$RUNNER_TEMP/why-is-my-test-red-$RUN_ID.html"
+                  if node "$PLUGIN_DIR/skills/failure-analyser/scripts/report-page.ts" "$WORK_DIR/report.json" --html "$page"; then
+                      echo "page=$page" >> "$GITHUB_OUTPUT"
+                  else
+                      echo "::warning::The analyser wrote no report that can be drawn."
+                  fi
+
+            # GitHub's run page strips buttons, so the full report is a page of its own. A file
+            # uploaded without a zip opens in the browser, and takes its own name as the artifact's.
+            - name: Upload the report
+              id: page
+              if: ${{ !cancelled() && steps.draw.outputs.page != '' }}
+              uses: actions/upload-artifact@v7
+              with:
+                  path: ${{ steps.draw.outputs.page }}
+                  archive: false
+                  retention-days: 30
+
+            # Without a report, the summary gives what answer.json says of each group.
+            - name: Write the summary
+              if: ${{ !cancelled() }}
+              env:
+                  PAGE: ${{ steps.draw.outputs.page }}
+                  PAGE_URL: ${{ steps.page.outputs.artifact-url }}
+              run: |
+                  summary="$RUNNER_TEMP/summary.md"
+                  if [ -n "$PAGE" ]; then
+                      args=("$WORK_DIR/report.json" --summary "$summary")
+                      if [ -n "$PAGE_URL" ]; then args+=(--report-url "$PAGE_URL"); fi
+                      node "$PLUGIN_DIR/skills/failure-analyser/scripts/report-page.ts" "${args[@]}"
+                  else
+                      {
+                          echo "## Analysis of run [$RUN_ID]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$RUN_ID)"
+                          echo
+                          echo "The analyser wrote no report. Its log is in the artifact analysis-$RUN_ID."
+                          echo
+                          jq -r '.groups[] | "- **\(.verdict)**, \(.confidence * 100 | round)% sure, \(.tests | length) failing test(s)\(if .commit then ", commit \(.commit[:8])" else "" end). \(.explanation)"' \
+                              "$WORK_DIR/answer.json" 2>/dev/null || true
+                      } > "$summary"
+                  fi
+                  cat "$summary" >> "$GITHUB_STEP_SUMMARY"
                   mkdir -p "$RUNNER_TEMP/upload"
-                  cp "$RUNNER_TEMP/agent-log.jsonl" "$RUNNER_TEMP/upload/" 2>/dev/null || true
-                  cp "$WORK_DIR/answer.json" "$WORK_DIR/reasoning.md" "$RUNNER_TEMP/upload/" 2>/dev/null || true
+                  for file in "$RUNNER_TEMP/agent-log.jsonl" "$WORK_DIR/answer.json" "$WORK_DIR/report.json"; do
+                      if [ -f "$file" ]; then cp "$file" "$RUNNER_TEMP/upload/"; fi
+                  done
 
             - name: Upload the answer
               if: ${{ !cancelled() }}

@@ -7,7 +7,7 @@ The repo is the Claude Code plugin `why-is-my-test-red`: the failure analyser's 
 - `.claude-plugin/`: `plugin.json` and `marketplace.json`.
 - `agents/failure-analyser.md`: the agent.
 - `skills/failure-analyser/SKILL.md`: the method. `skills/failure-analyser/scripts/`: the TypeScript scripts it runs, each with a `*.test.ts`.
-- `schema/answer.schema.json`: the `answer.json` contract.
+- `schema/answer.schema.json`: the `answer.json` contract. `schema/report-text.schema.json` and `schema/report.schema.json`: the report's contracts.
 - `.github/workflows/analyse.yml`: the reusable workflow. `.github/actions/upload-evidence/`: the evidence action. Both read files from the plugin by relative path, such as `skills/failure-analyser/scripts/`, so move none of those folders.
 - `.github/workflows/ci.yml`: the repo's own checks.
 
@@ -16,6 +16,7 @@ The repo is the Claude Code plugin `why-is-my-test-red`: the failure analyser's 
 - The scripts import only Node built-ins and each other, and run directly with `node <file>.ts` on Node 22.18 or later. Add no runtime dependency.
 - A change to a script comes with a change to its test, and to `SKILL.md` or `analyser/README.md` when the behaviour they describe changes.
 - A change to the answer format changes `schema/answer.schema.json`, `check-answer.ts` and the answer section of `analyser/README.md` together.
+- A change to what the report shows changes `schema/report.schema.json`, `report-data.ts`, `report-page.ts` and the report section of `analyser/README.md` together. The sample reports in `skills/failure-analyser/scripts/fixtures/report-page/` stay made up: nothing in this repo gives away the answer to a real build the analyser is judged on.
 - The analyser only reads: no step of the skill reruns tests, starts builds or pushes.
 - Files describe the current state, with no history or "changed from" wording.
 

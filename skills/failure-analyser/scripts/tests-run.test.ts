@@ -5,7 +5,12 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { failingTestIds, parseReport } from './failing-tests.ts';
-import { countTests, runNumber } from './tests-run.ts';
+import {
+    countTests,
+    runNumber,
+    stoppedNote,
+    type StoppedRun,
+} from './tests-run.ts';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const script = path.join(here, 'tests-run.ts');
@@ -101,8 +106,34 @@ void describe('runNumber', () => {
     });
 });
 
+void describe('stoppedNote', () => {
+    const early = (run: number, tests_ran: number): StoppedRun => ({
+        run,
+        tests_ran,
+        tests_total: 5,
+    });
+
+    void it('gives the numbers of a build with one run', () => {
+        assert.equal(
+            stoppedNote([early(1, 3)], 1),
+            'This build stopped early: 3 of 5 tests ran.'
+        );
+    });
+
+    void it('names the run that stopped when the build has several', () => {
+        assert.equal(
+            stoppedNote([early(2, 3)], 2),
+            'This build stopped early: run 2 ran 3 of 5 tests.'
+        );
+        assert.equal(
+            stoppedNote([early(1, 2), early(2, 3)], 2),
+            'This build stopped early: run 1 ran 2 of 5 tests, run 2 ran 3 of 5 tests.'
+        );
+    });
+});
+
 void describe('tests-run command line', () => {
-    void it('prints the counts, the answer field and the note', () => {
+    void it('prints the counts and the answer field', () => {
         const result = run('time-limit');
         assert.equal(result.status, 0, result.stderr);
         assert.equal(
@@ -110,24 +141,12 @@ void describe('tests-run command line', () => {
             [
                 'run 1: 3 of 5 tests ran',
                 '"stopped_early": [{"run":1,"tests_ran":3,"tests_total":5}]',
-                'This build stopped early: 3 of 5 tests ran.',
                 '',
             ].join('\n')
         );
     });
 
-    void it('names the run that stopped when the build has several', () => {
-        assert.match(
-            run('full', 'interrupt').stdout,
-            /\nThis build stopped early: run 2 ran 3 of 5 tests\.\n$/
-        );
-        assert.match(
-            run('max-failures', 'interrupt').stdout,
-            /\nThis build stopped early: run 1 ran 2 of 6 tests, run 2 ran 3 of 5 tests\.\n$/
-        );
-    });
-
-    void it('prints an empty field and no note for a full build', () => {
+    void it('prints an empty field for a full build', () => {
         assert.equal(
             run('full').stdout,
             'run 1: 5 of 5 tests ran\n"stopped_early": []\n'

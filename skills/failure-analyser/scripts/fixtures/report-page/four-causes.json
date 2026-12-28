@@ -1,0 +1,215 @@
+{
+    "repo": "example/shop",
+    "failing_build": {
+        "run_id": 7000000219,
+        "number": 219,
+        "created_at": "2027-03-04T15:20:00Z",
+        "state": "failed"
+    },
+    "stopped_early": "This build stopped early: 96 of 120 tests ran.",
+    "note": null,
+    "groups": [
+        {
+            "area": "order search",
+            "cause": "The search button is now called \"Find orders\". The tests still look for \"Search\".",
+            "expected": "a button called \"Search\"",
+            "received": "no such button",
+            "no_pass": null,
+            "missing": null,
+            "tests": [
+                "tests/orders.spec.ts > orders > should find an order by its number"
+            ],
+            "verdict": "code change",
+            "confidence": 0.95,
+            "flake": false,
+            "leaning": null,
+            "commit": {
+                "sha": "83c9a63838adbd19539916b081a9b70526eec5a6",
+                "repo": "example/shop",
+                "date": "2027-03-04T10:12:00Z",
+                "first_build": 7000000218,
+                "out_of": 1
+            },
+            "quote": {
+                "file": "src/orders/SearchForm.tsx",
+                "lines": [
+                    {
+                        "change": "removed",
+                        "line": 31,
+                        "text": "<Button type=\"submit\">Search</Button>"
+                    },
+                    {
+                        "change": "added",
+                        "line": 31,
+                        "text": "<Button type=\"submit\">Find orders</Button>"
+                    }
+                ],
+                "note": "The button's new name"
+            },
+            "builds": [
+                {
+                    "run_id": 7000000216,
+                    "number": 216,
+                    "created_at": "2027-03-03T09:20:00Z",
+                    "state": "passed"
+                },
+                {
+                    "run_id": 7000000217,
+                    "number": 217,
+                    "created_at": "2027-03-03T15:20:00Z",
+                    "state": "other cause"
+                },
+                {
+                    "run_id": 7000000218,
+                    "number": 218,
+                    "created_at": "2027-03-04T09:20:00Z",
+                    "state": "failed"
+                },
+                {
+                    "run_id": 7000000219,
+                    "number": 219,
+                    "created_at": "2027-03-04T15:20:00Z",
+                    "state": "failed"
+                }
+            ],
+            "first_failing": 7000000218,
+            "prompt": "1 order search test fails since build 218 in the CI of example/shop. Please fix the cause.\n\nCommit 83c9a638 broke it: see line 31 of src/orders/SearchForm.tsx, which it added. The search button is now called \"Find orders\". The tests still look for \"Search\".\n\nWhat to do: The new name looks intended, so look for \"Find orders\" in the test. If it wasn't, give the button its old name back.\n\nCheck this against the code before you change anything. Then run tests/orders.spec.ts to verify the fix."
+        },
+        {
+            "area": "gift card",
+            "cause": "The database stopped for 40 seconds. Each request in that time got an error.",
+            "expected": "status 200",
+            "received": "status 503",
+            "no_pass": null,
+            "missing": null,
+            "tests": [
+                "tests/giftCards.spec.ts > gift cards > should pay with a gift card",
+                "tests/giftCards.spec.ts > gift cards > should refuse an expired card"
+            ],
+            "verdict": "infra problem",
+            "confidence": 0.85,
+            "flake": true,
+            "leaning": null,
+            "commit": null,
+            "quote": null,
+            "builds": [
+                {
+                    "run_id": 7000000218,
+                    "number": 218,
+                    "created_at": "2027-03-04T09:20:00Z",
+                    "state": "passed"
+                },
+                {
+                    "run_id": 7000000219,
+                    "number": 219,
+                    "created_at": "2027-03-04T15:20:00Z",
+                    "state": "failed"
+                }
+            ],
+            "first_failing": 7000000219,
+            "prompt": null
+        },
+        {
+            "area": "delivery date",
+            "cause": "The page shows the day after the expected one.",
+            "expected": "Friday 12 March",
+            "received": "Saturday 13 March",
+            "no_pass": null,
+            "missing": "The commit changes how the date is worked out, but no log or response shows which time zone the build used.",
+            "tests": [
+                "tests/delivery.spec.ts > delivery > should show the next working day"
+            ],
+            "verdict": "undetermined",
+            "confidence": 0.55,
+            "flake": false,
+            "leaning": "code change",
+            "commit": {
+                "sha": "4167fc3ced114b2ed465a05277fb2cd69c004d6d",
+                "repo": "example/shop",
+                "date": "2027-03-02T17:40:00Z",
+                "first_build": 7000000215,
+                "out_of": 9
+            },
+            "quote": null,
+            "builds": [
+                {
+                    "run_id": 7000000212,
+                    "number": 212,
+                    "created_at": "2027-03-01T09:20:00Z",
+                    "state": "passed"
+                },
+                {
+                    "run_id": 7000000213,
+                    "number": 213,
+                    "created_at": "2027-03-01T15:20:00Z",
+                    "state": "no result"
+                },
+                {
+                    "run_id": 7000000214,
+                    "number": 214,
+                    "created_at": "2027-03-02T09:20:00Z",
+                    "state": "other cause"
+                },
+                {
+                    "run_id": 7000000215,
+                    "number": 215,
+                    "created_at": "2027-03-02T15:20:00Z",
+                    "state": "failed"
+                },
+                {
+                    "run_id": 7000000216,
+                    "number": 216,
+                    "created_at": "2027-03-03T09:20:00Z",
+                    "state": "failed"
+                },
+                {
+                    "run_id": 7000000217,
+                    "number": 217,
+                    "created_at": "2027-03-03T15:20:00Z",
+                    "state": "failed"
+                },
+                {
+                    "run_id": 7000000218,
+                    "number": 218,
+                    "created_at": "2027-03-04T09:20:00Z",
+                    "state": "failed"
+                },
+                {
+                    "run_id": 7000000219,
+                    "number": 219,
+                    "created_at": "2027-03-04T15:20:00Z",
+                    "state": "failed"
+                }
+            ],
+            "first_failing": 7000000215,
+            "prompt": null
+        },
+        {
+            "area": "wish list",
+            "cause": "The test signs in as a user that the test data doesn't have.",
+            "expected": "the wish list page",
+            "received": "\"Wrong name or password\"",
+            "no_pass": "the test is new",
+            "missing": null,
+            "tests": [
+                "tests/wishList.spec.ts > wish list > should keep an item"
+            ],
+            "verdict": "test script problem",
+            "confidence": 0.8,
+            "flake": false,
+            "leaning": null,
+            "commit": null,
+            "quote": null,
+            "builds": [
+                {
+                    "run_id": 7000000219,
+                    "number": 219,
+                    "created_at": "2027-03-04T15:20:00Z",
+                    "state": "failed"
+                }
+            ],
+            "first_failing": null,
+            "prompt": "1 wish list test fails in build 219 in the CI of example/shop. Please fix the cause.\n\nThe test signs in as a user that the test data doesn't have.\n\nWhat to do: Add that user to the test data, or sign in as one of its users.\n\nCheck this against the code before you change anything. Then run tests/wishList.spec.ts to verify the fix."
+        }
+    ]
+}
