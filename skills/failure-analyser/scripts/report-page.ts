@@ -74,6 +74,12 @@ const GITHUB = 'https://github.com';
 /** The most builds a timeline names each of. */
 const NAMED_BUILDS = 4;
 
+/** The fewest causes a report needs to start with an overview. */
+const OVERVIEW_FROM = 3;
+
+/** The most builds the overview names each of. */
+const NAMED_COLUMNS = 8;
+
 const reportSchema = compileSchema(
     JSON.parse(
         readFileSync(
@@ -136,26 +142,56 @@ export function when(date: string, thisYear?: number): string {
     return `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]}${year}, ${two(d.getUTCHours())}:${two(d.getUTCMinutes())} UTC`;
 }
 
-function capital(text: string): string {
+export function capital(text: string): string {
     return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
+/** Finds a build on a group's timeline, or gives the failing one. */
+function buildOf({ builds }: ReportGroup, run: number | null): Build {
+    return (
+        builds.find(({ run_id }) => run_id === run) ?? builds[builds.length - 1]
+    );
+}
+
+/** Gives the first build that failed for the group's cause. */
+function firstFailing(group: ReportGroup): Build {
+    return buildOf(group, group.first_failing);
+}
+
+/** Gives the first build that has the commit. */
+function firstWith(commit: Commit, group: ReportGroup): Build {
+    return buildOf(group, commit.first_build ?? group.first_failing);
+}
+
+/** Gives the commit that broke the tests, unless the analyser isn't sure. */
+function brokenBy({ commit, verdict }: ReportGroup): Commit | null {
+    return verdict === 'undetermined' ? null : commit;
+}
+
+/** Names a group by its area; a first word such as iPhone keeps its letters. */
+function nameOf({ area }: ReportGroup): string {
+    return /^\S*\p{Lu}/u.test(area) ? area : capital(area);
+}
+
+function testCount({ tests }: ReportGroup): string {
+    return `${tests.length} test${tests.length === 1 ? '' : 's'}`;
+}
+
 /**
- * Says what fails and since when, such as `2 cart tests fail since build 12`.
+ * Says what fails and since when, such as `Cart: 2 tests fail since build 12`.
  * What a commit broke stays broken, so it is `since` also in its first build;
  * an event of one build, such as an outage, is `in` that build.
  */
 export function headline(group: ReportGroup): string {
-    const { tests, area, builds, commit, verdict } = group;
-    const fail = tests.length === 1 ? 'test fails' : 'tests fail';
+    const { tests, builds } = group;
     const failing = builds[builds.length - 1];
-    const first = builds.find((build) => build.run_id === group.first_failing);
-    const stays = commit !== null && verdict !== 'undetermined';
+    const first = builds.find(({ run_id }) => run_id === group.first_failing);
     const since =
-        first && (stays || first !== failing)
+        first && (brokenBy(group) || first !== failing)
             ? `since ${buildName(first)}`
             : `in ${buildName(failing)}`;
-    return `${tests.length} ${area} ${fail} ${since}`;
+    const fail = tests.length === 1 ? 'fails' : 'fail';
+    return `${nameOf(group)}: ${testCount(group)} ${fail} ${since}`;
 }
 
 /** The verdict in a few words, and how sure the analyser is of it. */
@@ -201,11 +237,7 @@ const STATE_WORDS: Record<BuildState, string> = {
 export function timeline(group: ReportGroup, report: Report): Stop[] {
     const { builds, commit, no_pass } = group;
     const last = builds.length - 1;
-    const place = (run: number | null): number => {
-        const i = builds.findIndex(({ run_id }) => run_id === run);
-        return i === -1 ? last : i;
-    };
-    const first = place(group.first_failing);
+    const first = builds.indexOf(firstFailing(group));
     const stops = builds.map(
         (build, i): Stop => ({
             kind: build.state,
@@ -220,9 +252,7 @@ export function timeline(group: ReportGroup, report: Report): Stop[] {
         const built = report.failing_build.created_at;
         const year =
             built === null ? undefined : new Date(built).getUTCFullYear();
-        const at =
-            commit.first_build === null ? first : place(commit.first_build);
-        stops.splice(at, 0, {
+        stops.splice(builds.indexOf(firstWith(commit, group)), 0, {
             kind: 'commit',
             label: `${group.verdict === 'undetermined' ? 'Maybe' : 'Commit'} ${shortSha(commit.sha)}`,
             lines: [when(commit.date, year), ...outOf(commit.out_of)],
@@ -247,6 +277,89 @@ function outOf(count: number | null): string[] {
     return [
         count === 1 ? 'the only new commit' : `one of ${count} new commits`,
     ];
+}
+
+/** The colour of the line between two builds: whether the tests still passed. */
+type Side = 'ok' | 'bad' | 'none';
+
+/** One build in a cause's row of the overview. */
+export interface Cell {
+    /** How the tests did; null for a build that isn't on their timeline. */
+    state: BuildState | null;
+    /** The line on each side of the build; null outside the timeline. */
+    into: Side | null;
+    out: Side | null;
+    /** Whether the commit that broke the tests came just before this build. */
+    commit: boolean;
+}
+
+/** A row for each cause and a column for each build, both oldest first. */
+export interface Overview {
+    columns: { build: Build; quiet: boolean }[];
+    rows: { group: ReportGroup; cells: Cell[] }[];
+}
+
+/** Sorts groups by the build they began in, then by their number of tests. */
+export function oldestFirst(groups: ReportGroup[]): ReportGroup[] {
+    return [...groups].sort(
+        (a, b) =>
+            firstFailing(a).run_id - firstFailing(b).run_id ||
+            b.tests.length - a.tests.length
+    );
+}
+
+/**
+ * Lays out what broke when, for a report with several causes. With many
+ * builds, it names only those where a cause has its last pass or its first
+ * failure, and the ones at both ends.
+ * @returns null for a report whose few cards need no overview
+ */
+export function overview({ groups }: Report): Overview | null {
+    if (groups.length < OVERVIEW_FROM) return null;
+    const known = new Map(
+        groups.flatMap(({ builds }) =>
+            builds.map((build) => [build.run_id, build])
+        )
+    );
+    // GitHub gives a later run a higher id.
+    const builds = [...known.values()].sort((a, b) => a.run_id - b.run_id);
+    const end = builds[builds.length - 1].run_id;
+    const named = new Set([
+        builds[0].run_id,
+        end,
+        ...groups.flatMap((group) => [
+            group.builds[0].run_id,
+            firstFailing(group).run_id,
+        ]),
+    ]);
+    const cellsOf = (group: ReportGroup): Cell[] => {
+        const states = new Map(
+            group.builds.map(({ run_id, state }) => [run_id, state])
+        );
+        const start = group.builds[0].run_id;
+        const commit = brokenBy(group);
+        const turn = commit ? firstWith(commit, group) : firstFailing(group);
+        const before = group.no_pass === null ? 'ok' : 'none';
+        return builds.map(({ run_id }) => {
+            const side = run_id < turn.run_id ? before : 'bad';
+            return {
+                state: states.get(run_id) ?? null,
+                into: run_id > start ? side : null,
+                out: run_id >= start && run_id < end ? side : null,
+                commit: commit !== null && run_id === turn.run_id,
+            };
+        });
+    };
+    return {
+        columns: builds.map((build) => ({
+            build,
+            quiet: builds.length > NAMED_COLUMNS && !named.has(build.run_id),
+        })),
+        rows: oldestFirst(groups).map((group) => ({
+            group,
+            cells: cellsOf(group),
+        })),
+    };
 }
 
 /** Picks the quoted line to point at: an added one, which the code still has. */
@@ -281,7 +394,7 @@ function valueNames(group: ReportGroup): {
 }
 
 /** Text that is HTML already, so it goes into the page as it is. */
-interface Html {
+export interface Html {
     html: string;
 }
 
@@ -296,7 +409,7 @@ export function escapeHtml(text: string): string {
 }
 
 /** Builds HTML from a template and escapes every value that isn't HTML yet. */
-function markup(
+export function markup(
     parts: TemplateStringsArray,
     ...values: (string | Html | Html[])[]
 ): Html {
@@ -327,8 +440,9 @@ p{margin:0 0 16px}
 h1{margin:0 4px 12px;font-size:14px;font-weight:400;color:var(--soft)}
 h2{margin:0;font-size:18px;line-height:1.4;font-weight:600}
 .stopped{padding:10px 14px;border-radius:8px;background:var(--tag);color:var(--tag-text);font-size:14px}
-.card{margin:0 0 20px;padding:18px 20px;background:var(--card);border:1px solid var(--edge);border-radius:12px}
+.card{margin:0 0 20px;padding:18px 20px;scroll-margin-top:12px;background:var(--card);border:1px solid var(--edge);border-radius:12px}
 .card>:last-child{margin-bottom:0}
+.card:target{border-color:var(--link);box-shadow:0 0 0 1px var(--link)}
 .head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 16px}
 .verdict{display:flex;flex-wrap:wrap;align-items:center;gap:8px;font-size:14px;color:var(--soft)}
 .tag{padding:2px 10px;border-radius:8px;background:var(--tag);color:var(--tag-text)}
@@ -336,8 +450,10 @@ h2{margin:0;font-size:18px;line-height:1.4;font-weight:600}
 .stop{position:relative;flex:4 1 0;min-width:84px;text-align:center;font-size:14px;line-height:1.4}
 .stop.quiet{flex-grow:1;min-width:16px}
 .stop::before,.stop::after{content:"";position:absolute;top:10px;width:50%;height:3px;background:var(--none)}
-.stop::before{left:0}
-.stop::after{left:50%}
+.cell::before,.cell::after{position:absolute;top:9px;width:50%;height:2px;background:var(--none)}
+.cell[class*="in-"]::before,.cell[class*="out-"]::after{content:""}
+.stop::before,.cell::before{left:0}
+.stop::after,.cell::after{left:50%}
 .stop:first-child::before,.stop:last-child::after{display:none}
 .in-ok::before,.out-ok::after{background:var(--ok)}
 .in-bad::before,.out-bad::after{background:var(--bad)}
@@ -353,6 +469,26 @@ h2{margin:0;font-size:18px;line-height:1.4;font-weight:600}
 a .label{text-decoration:underline;text-underline-offset:2px}
 .sub{display:block;padding:0 4px;font-size:13px;color:var(--soft)}
 .legend{font-size:13px;color:var(--soft)}
+.rows{list-style:none;margin:10px 0 12px;padding:0}
+.row{display:grid;grid-template-columns:1fr auto;align-items:baseline;gap:2px 14px;margin:0 -10px;padding:6px 10px;border-radius:8px;color:inherit;font-size:15px;line-height:1.35;text-decoration:none}
+a.row:hover{background:var(--fill)}
+.what{display:flex;align-items:baseline;justify-content:space-between;gap:12px}
+.what b{font-weight:500;text-decoration:underline;text-decoration-color:var(--none);text-underline-offset:3px;overflow-wrap:anywhere}
+.count,.kind,.numbers{font-size:13px;color:var(--soft)}
+.count{white-space:nowrap}
+.kind{text-align:right}
+.cells{display:flex;grid-column:1/-1;grid-row:2}
+.cell{position:relative;flex:4 1 0;min-width:0;text-align:center;white-space:nowrap}
+.cell.quiet{flex-grow:1}
+.cell .dot{position:relative;z-index:1;height:20px}
+.cell .dot::before{width:min(14px,90%)}
+.cell .mark{position:absolute;z-index:2;top:0;left:0;transform:translateX(-50%)}
+.cell .mark .dot::before,.key.commit .dot::before{width:11px;border-radius:2px}
+.keys{display:flex;flex-wrap:wrap;gap:4px 18px}
+.key{display:inline-flex;align-items:center;gap:7px}
+.key .dot::before{width:12px}
+@media (min-width:700px){.overview:not(.many) .row{grid-template-columns:240px 1fr 124px;align-items:center}.overview:not(.many) .cells{grid-column:auto;grid-row:auto}}
+@media (max-width:699px){.many .numbers .cell{display:grid;place-items:center end;writing-mode:vertical-rl;line-height:1}}
 .hidden{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 .quote{margin:0 0 16px;border:1px solid var(--edge);border-radius:8px;overflow:hidden}
 .quote figcaption{display:flex;flex-wrap:wrap;justify-content:space-between;gap:2px 16px;padding:8px 12px;border-bottom:1px solid var(--edge);font-size:13px;color:var(--soft)}
@@ -374,6 +510,9 @@ button:focus-visible,a:focus-visible,summary:focus-visible{outline:2px solid var
 details{font-size:14px;color:var(--soft)}
 summary{cursor:pointer}
 details ul{margin:8px 0 0;padding-left:20px;overflow-wrap:anywhere}
+.home{margin:0 4px 6px;font-size:14px}
+.builds{list-style:none;margin:0;padding:0}
+.causes{list-style:none;margin:6px 0 0;padding:0}
 `;
 
 const SCRIPT = `
@@ -458,6 +597,69 @@ function timelineHtml(stops: Stop[]): Html {
 ${legend ? markup`<p class="legend">${legend}</p>` : NOTHING}`;
 }
 
+/** Names a build by its number alone, or by the end of its run id. */
+function shortName({ number, run_id }: Build): string {
+    return number === null ? `…${String(run_id).slice(-4)}` : `${number}`;
+}
+
+const KEYS: [kind: BuildState | 'commit', words: string][] = [
+    ['passed', 'Passed'],
+    ['commit', 'Commit that broke it'],
+    ['failed', 'Failed'],
+    ['other cause', 'Failed for another reason'],
+    ['no result', 'No result'],
+];
+
+/** Draws the overview, with each row a link to its cause's card. */
+function overviewHtml({ columns, rows }: Overview, report: Report): Html {
+    const dot = markup`<span class="dot"></span>`;
+    const mark = markup`<span class="mark commit">${dot}</span>`;
+    const names = columns.map(({ build }) => capital(buildName(build)));
+    const numbers = columns.map(({ build, quiet }, i) =>
+        quiet
+            ? markup`<span class="cell quiet"></span>`
+            : markup`<a class="cell" href="${runUrl(report.repo, build)}" title="${names[i]}">${shortName(build)}</a>`
+    );
+    const cellHtml = ({ state, into, out, commit }: Cell, i: number): Html => {
+        const classes = [
+            'cell',
+            ...(columns[i].quiet ? ['quiet'] : []),
+            ...(into === null ? [] : [`in-${into}`]),
+            ...(out === null ? [] : [`out-${out}`]),
+        ].join(' ');
+        return state === null
+            ? markup`<span class="${classes}"></span>`
+            : markup`<span class="${classes} ${state.replace(' ', '-')}" title="${names[i]}, ${STATE_WORDS[state]}">${commit ? mark : NOTHING}${dot}</span>`;
+    };
+    const items = rows.map(({ group, cells }, row) => {
+        const { tag } = verdictWords(group);
+        return markup`<li><a class="row" href="#${cardId(row)}" aria-label="${headline(group)}, ${tag}"><span class="what"><b>${nameOf(group)}</b><span class="count">${testCount(group)}</span></span><span class="cells">${cells.map(cellHtml)}</span><span class="kind">${tag}</span></a></li>
+`;
+    });
+    const used = new Set(
+        rows.flatMap(({ cells }) =>
+            cells.flatMap(({ state, commit }) => [state, commit && 'commit'])
+        )
+    );
+    const keys = KEYS.filter(([kind]) => used.has(kind)).map(
+        ([kind, words]) =>
+            markup`<span class="key ${kind.replace(' ', '-')}">${dot}${words}</span>`
+    );
+    return markup`<nav class="card overview${columns.length > NAMED_COLUMNS ? ' many' : ''}" aria-label="What broke when">
+<h2>What broke when</h2>
+<ol class="rows">
+<li class="row numbers"><span class="what">Build</span><span class="cells">${numbers}</span></li>
+${items}</ol>
+<p class="legend keys">${keys}</p>
+</nav>
+`;
+}
+
+/** Names the card of a cause, so a row of the overview can link to it. */
+export function cardId(row: number): string {
+    return `cause-${row + 1}`;
+}
+
 function quoteHtml(quote: Quote, commit: Commit): Html {
     const { file, lines, note } = quote;
     const url = lineUrl(commit, file, mainLine(quote));
@@ -471,11 +673,11 @@ function quoteHtml(quote: Quote, commit: Commit): Html {
 </figure>`;
 }
 
-function groupHtml(group: ReportGroup, report: Report): Html {
+function groupHtml(group: ReportGroup, row: number, report: Report): Html {
     const { tag, sure } = verdictWords(group);
     const names = valueNames(group);
     const count = group.tests.length;
-    return markup`<article class="card">
+    return markup`<article class="card" id="${cardId(row)}">
 <div class="head"><h2>${headline(group)}</h2><div class="verdict"><span class="tag">${tag}</span>${group.flake ? markup`<span class="tag">Flaky</span>` : NOTHING}<span>${sure}</span></div></div>
 ${timelineHtml(timeline(group, report))}
 <p>${group.cause}</p>
@@ -497,37 +699,59 @@ function noGroupsTitle(report: Report): string {
 }
 
 /**
- * Builds the web page: one card per group, or a note for a build with none.
- * Its policy lets the browser run only this page's own script and style.
+ * Puts a page around its content. The page's policy lets the browser run only
+ * its own script and style, and it asks search engines to leave the page out.
  */
-export function htmlPage(report: Report): string {
-    const { failing_build: build, groups, note, stopped_early } = report;
-    const name = buildName(build);
-    const policy = `default-src 'none'; style-src ${hashOf(STYLE)}; script-src ${hashOf(SCRIPT)}; base-uri 'none'; form-action 'none'`;
-    const about = [
-        report.repo,
-        ...(build.created_at === null ? [] : [when(build.created_at)]),
-        ...(groups.length > 1 ? [`failed for ${groups.length} reasons`] : []),
-    ].join(' · ');
+export function pageAround(title: string, content: Html, script = ''): string {
+    const policy = [
+        `default-src 'none'`,
+        `style-src ${hashOf(STYLE)}`,
+        ...(script === '' ? [] : [`script-src ${hashOf(script)}`]),
+        `base-uri 'none'`,
+        `form-action 'none'`,
+    ].join('; ');
     return markup`<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
 <meta http-equiv="Content-Security-Policy" content="${policy}">
-<title>Why ${name} failed</title>
+<title>${title}</title>
 <style>${{ html: STYLE }}</style>
 </head>
 <body>
 <main>
-<h1>${link(runUrl(report.repo, build), capital(name))} · ${about}</h1>
-${stopped_early === null ? NOTHING : markup`<p class="stopped">${stopped_early}</p>`}
-${note === null ? NOTHING : markup`<article class="card"><h2>${noGroupsTitle(report)}</h2><p>${note}</p></article>`}
-${groups.map((group) => groupHtml(group, report))}</main>
-<script>${{ html: SCRIPT }}</script>
+${content}</main>
+${script === '' ? NOTHING : markup`<script>${{ html: script }}</script>`}
 </body>
 </html>
 `.html;
+}
+
+/**
+ * Builds the web page: one card per group, or a note for a build with none.
+ * Several groups get an overview above their cards, in the same order.
+ * @param report - the parsed report.json
+ * @param home - where the list of all reports is, when the page is on a site
+ */
+export function htmlPage(report: Report, home?: string): string {
+    const { failing_build: build, note, stopped_early } = report;
+    const groups = oldestFirst(report.groups);
+    const causes = overview(report);
+    const name = buildName(build);
+    const about = [
+        report.repo,
+        ...(build.created_at === null ? [] : [when(build.created_at)]),
+        ...(groups.length > 1 ? [`failed for ${groups.length} reasons`] : []),
+    ].join(' · ');
+    const content = markup`${home === undefined ? NOTHING : markup`<p class="home">${link(home, 'All failed builds')}</p>`}
+<h1>${link(runUrl(report.repo, build), capital(name))} · ${about}</h1>
+${stopped_early === null ? NOTHING : markup`<p class="stopped">${stopped_early}</p>`}
+${note === null ? NOTHING : markup`<article class="card"><h2>${noGroupsTitle(report)}</h2><p>${note}</p></article>`}
+${causes === null ? NOTHING : overviewHtml(causes, report)}
+${groups.map((group, row) => groupHtml(group, row, report))}`;
+    return pageAround(`Why ${name} failed`, content, SCRIPT);
 }
 
 /** Escapes a text for Markdown, so it shows as written, also in a table. */
@@ -557,35 +781,88 @@ const DOTS: Record<Stop['kind'], string> = {
     commit: '🔶',
 };
 
+/** Splits items into columns: quiet neighbours share one, others get their own. */
+function shareColumns<T extends { quiet: boolean }>(items: T[]): T[][] {
+    const columns: T[][] = [];
+    for (const item of items) {
+        const last = columns.at(-1);
+        if (item.quiet && last?.[0].quiet) last.push(item);
+        else columns.push([item]);
+    }
+    return columns;
+}
+
+function markdownLink(label: string, url: string | null): string {
+    const name = escapeMarkdown(label);
+    return url === null ? name : `[${name}](${url})`;
+}
+
+function tableRow(cells: string[]): string {
+    return `| ${cells.join(' | ')} |`;
+}
+
 /** Lays out a timeline as a table, with a row of quiet builds in one column. */
 function timelineTable(stops: Stop[]): string[] {
-    const columns: { dots: string; name: string; lines: string[] }[] = [];
-    for (let i = 0; i < stops.length; i++) {
-        const next = stops.findIndex((stop, j) => j > i && !stop.quiet);
-        const row = stops.slice(i, next === -1 ? stops.length : next);
-        if (stops[i].quiet && row.length > 1) {
-            columns.push({
-                dots: row.map(({ kind }) => DOTS[kind]).join(''),
-                name: `${row.length} builds`,
-                lines: [...new Set(row.flatMap(({ lines }) => lines))],
-            });
-            i += row.length - 1;
-            continue;
-        }
-        const { kind, label, lines, url } = stops[i];
-        const name = escapeMarkdown(label);
-        columns.push({
-            dots: DOTS[kind],
-            name: url === null ? name : `[${name}](${url})`,
-            lines,
-        });
-    }
-    const row = (cells: string[]): string => `| ${cells.join(' | ')} |`;
+    const columns = shareColumns(stops);
     return [
-        row(columns.map(({ dots }) => dots)),
-        row(columns.map(() => ':-:')),
-        row(columns.map(({ name }) => name)),
-        row(columns.map(({ lines }) => lines.map(escapeMarkdown).join('<br>'))),
+        tableRow(
+            columns.map((row) => row.map(({ kind }) => DOTS[kind]).join(''))
+        ),
+        tableRow(columns.map(() => ':-:')),
+        tableRow(
+            columns.map(([{ label, url }, ...more]) =>
+                more.length > 0
+                    ? `${more.length + 1} builds`
+                    : markdownLink(label, url)
+            )
+        ),
+        tableRow(
+            columns.map((row) =>
+                [...new Set(row.flatMap(({ lines }) => lines))]
+                    .map(escapeMarkdown)
+                    .join('<br>')
+            )
+        ),
+    ];
+}
+
+/** Lays out the overview as a table, with the commit beside the verdict. */
+function overviewTable({ columns, rows }: Overview, report: Report): string[] {
+    const builds = shareColumns(columns.map((column, i) => ({ ...column, i })));
+    const names = builds.map(([{ build }, ...more], column) => {
+        if (more.length > 0) return `${more.length + 1}&nbsp;builds`;
+        // The first name says what the numbers after it are.
+        const start = column === 0 ? 'Build&nbsp;' : '';
+        return `[${start}${shortName(build)}](${runUrl(report.repo, build)})`;
+    });
+    const kindOf = (group: ReportGroup): string => {
+        const { tag } = verdictWords(group);
+        const commit = brokenBy(group);
+        return commit
+            ? `${tag} in ${markdownLink(shortSha(commit.sha), commitUrl(commit))}`
+            : tag;
+    };
+    const states = rows.flatMap(({ cells }) => cells.map(({ state }) => state));
+    const legend = (['other cause', 'no result'] as const)
+        .filter((state) => states.includes(state))
+        .map((state) => `${DOTS[state]} ${STATE_WORDS[state]}`);
+    return [
+        tableRow(['What broke', ...names, 'Why']),
+        tableRow([':--', ...names.map(() => ':-:'), ':--']),
+        ...rows.map(({ group, cells }) =>
+            tableRow([
+                `${escapeMarkdown(nameOf(group))}, ${testCount(group).replace(' ', '&nbsp;')}`,
+                ...builds.map((column) =>
+                    column
+                        .map(({ i }) => cells[i].state)
+                        .map((state) => (state === null ? '' : DOTS[state]))
+                        .join('')
+                ),
+                kindOf(group),
+            ])
+        ),
+        '',
+        ...(legend.length > 0 ? [legend.join(', '), ''] : []),
     ];
 }
 
@@ -613,8 +890,6 @@ function groupMarkdown(group: ReportGroup, report: Report): string[] {
     const { tag, sure } = verdictWords(group);
     const names = valueNames(group);
     return [
-        `### ${escapeMarkdown(headline(group))}`,
-        '',
         `**${escapeMarkdown(tag)}**${group.flake ? ', flaky' : ''}, ${escapeMarkdown(sure)}`,
         '',
         ...timelineTable(timeline(group, report)),
@@ -633,13 +908,31 @@ function groupMarkdown(group: ReportGroup, report: Report): string[] {
 }
 
 /**
+ * Folds a group's details away under its headline. That line is HTML, in which
+ * GitHub reads no Markdown up to the next empty line.
+ */
+function foldedMarkdown(group: ReportGroup, report: Report): string[] {
+    const title = escapeHtml(headline(group).replace(/\s+/g, ' '));
+    return [
+        `<details><summary><b>${title}</b></summary>`,
+        '',
+        ...groupMarkdown(group, report),
+        '</details>',
+        '',
+    ];
+}
+
+/**
  * Writes the short version for the CI run page, in Markdown. That page strips
- * buttons, so it links to the web page for the prompt.
+ * buttons, so it links to the web page for the prompt. Several groups get an
+ * overview, with their details folded away below it.
  * @param report - the parsed report.json
  * @param reportUrl - where the web page is, when it was uploaded
  */
 export function summaryText(report: Report, reportUrl?: string): string {
-    const { repo, failing_build: build, groups, note, stopped_early } = report;
+    const { repo, failing_build: build, note, stopped_early } = report;
+    const groups = oldestFirst(report.groups);
+    const causes = overview(report);
     const lines = [
         `## Why [${buildName(build)}](${runUrl(repo, build)}) failed`,
         '',
@@ -651,7 +944,17 @@ export function summaryText(report: Report, reportUrl?: string): string {
         lines.push(`### ${escapeMarkdown(noGroupsTitle(report))}`, '');
         lines.push(escapeMarkdown(note), '');
     }
-    for (const group of groups) lines.push(...groupMarkdown(group, report));
+    if (causes === null) {
+        for (const group of groups) {
+            lines.push(`### ${escapeMarkdown(headline(group))}`, '');
+            lines.push(...groupMarkdown(group, report));
+        }
+    } else {
+        lines.push(...overviewTable(causes, report));
+        for (const group of groups) {
+            lines.push(...foldedMarkdown(group, report));
+        }
+    }
     if (reportUrl !== undefined) {
         const button = groups.some(({ prompt }) => prompt !== null)
             ? ', with a button that copies a prompt for the fix'

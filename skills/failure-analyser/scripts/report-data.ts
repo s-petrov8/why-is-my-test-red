@@ -732,7 +732,7 @@ function main(argv: string[]): number {
             const quote = group.quote
                 ? `${group.quote.file}:${group.quote.lines.map(({ line }) => line).join(',')}`
                 : 'no line quoted';
-            return `${headline(group)}: ${builds}, ${quote}\n`;
+            return `${headline(group)} (${builds}, ${quote})\n`;
         });
         process.stdout.write(`Wrote report.json.\n${lines.join('')}`);
         return 0;

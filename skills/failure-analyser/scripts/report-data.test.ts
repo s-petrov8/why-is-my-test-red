@@ -278,7 +278,7 @@ void describe('promptText', () => {
                 'tests/a.spec.ts',
             ]),
             [
-                '2 cart total tests fail since build 41 in the CI of example/shop. Please fix the cause.',
+                'Cart total: 2 tests fail since build 41 in the CI of example/shop. Please fix the cause.',
                 'Commit 01234567 broke them: see line 4 of src/total.ts, which it added. The cart rounds each price.',
                 'What to do: Round once.',
                 'Check this against the code before you change anything. Then run tests/a.spec.ts to verify the fix.',
@@ -297,7 +297,7 @@ void describe('promptText', () => {
         const alone = { ...group, tests: ['a'], commit: null, quote: null };
         assert.match(
             promptText(alone, 'example/shop', 'x', ['a']),
-            /^1 cart total test fails .*\n\nThe cart rounds each price\.\n\n/
+            /^Cart total: 1 test fails .*\n\nThe cart rounds each price\.\n\n/
         );
     });
 
@@ -486,7 +486,7 @@ void describe('report-data command line', () => {
         assert.equal(status, 0, output);
         assert.equal(
             output,
-            'Wrote report.json.\n1 cart total test fails since build 43: 4 builds, src/total.ts:2\n'
+            'Wrote report.json.\nCart total: 1 test fails since build 43 (4 builds, src/total.ts:2)\n'
         );
         const report = JSON.parse(
             readFileSync(path.join(root, 'report.json'), 'utf8')
@@ -541,7 +541,7 @@ void describe('report-data command line', () => {
         write('report-text.json', textOf(words));
         const { output } = run();
         write(artifact, { app_sha: commits.note });
-        assert.match(output, /since build 43: 3 builds/);
+        assert.match(output, /since build 43 \(3 builds/);
     });
 
     void it('refuses a quote that git does not bear out', () => {

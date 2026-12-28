@@ -1,0 +1,119 @@
+# Puts the analyser's reports on the project's GitHub Pages site, where people read them without a
+# GitHub account. A project that wants this calls it from its listener workflow, as a job of its own
+# after analyse.yml and pinned to the same release:
+#
+#   uses: s-petrov8/why-is-my-test-red/.github/workflows/publish.yml@v0.4.0
+#
+# Anyone can read the site, also when the repo is private. It replaces whatever else the repo has
+# on GitHub Pages. The caller's job needs actions: read, pages: write and id-token: write.
+name: Publish the reports
+
+on:
+    workflow_call:
+
+permissions: {}
+
+# One at a time and none dropped, so each site has the reports of those before it.
+concurrency:
+    group: why-is-my-test-red-publish
+    queue: max
+
+jobs:
+    build:
+        runs-on: ubuntu-24.04
+        timeout-minutes: 10
+        permissions:
+            actions: read
+        outputs:
+            page: ${{ steps.site.outputs.page }}
+        env:
+            ANALYSES: ${{ github.workspace }}/analyses
+            SITE: ${{ github.workspace }}/site
+        steps:
+            # job.workflow_* name this file's repo and commit; github.* would name the caller's.
+            - uses: actions/checkout@v7
+              with:
+                  repository: ${{ job.workflow_repository }}
+                  ref: ${{ job.workflow_sha }}
+                  path: why-is-my-test-red
+                  persist-credentials: false
+
+            - uses: actions/setup-node@v7
+              with:
+                  node-version-file: why-is-my-test-red/.nvmrc
+
+            # A deployment replaces the whole site, so it takes the earlier reports along. Only runs
+            # on the repo's own code count: with a changed workflow file, a stranger's pull request
+            # can upload anything under any name. The run that published just before this one may
+            # still count as in progress, and one that could not publish as failed.
+            - name: Download the analyses
+              shell: bash
+              env:
+                  GH_TOKEN: ${{ github.token }}
+                  GH_REPO: ${{ github.repository }}
+                  WORKFLOW_REF: ${{ github.workflow_ref }}
+              run: |
+                  mkdir "$ANALYSES"
+                  file="${WORKFLOW_REF%@*}"
+                  echo "$GITHUB_RUN_ID" > runs.txt
+                  for status in in_progress success failure; do
+                      gh api "repos/$GH_REPO/actions/workflows/${file##*/}/runs?per_page=50&status=$status" \
+                          --jq '.workflow_runs[] | select(.head_repository.id == .repository.id) | .id' >> runs.txt
+                  done
+                  fetch() {
+                      for _ in 1 2 3; do
+                          rm -rf "${ANALYSES:?}/$1"
+                          if names="$(gh api "repos/$GH_REPO/actions/runs/$1/artifacts?per_page=100" \
+                              --jq '.artifacts[] | select(.expired | not) | .name | select(test("^analysis-[0-9]+$"))')"; then
+                              [ -n "$names" ] || return 0
+                              if gh run download "$1" --pattern 'analysis-*' --dir "$ANALYSES/$1"; then return 0; fi
+                          fi
+                          sleep 5
+                      done
+                      echo "::error::The analysis of run $1 can't be downloaded."
+                      return 1
+                  }
+                  export -f fetch
+                  sort -rnu runs.txt | sed -n '1,50p' | xargs -P 8 -I {} bash -c 'fetch {}'
+
+            # Without a report from this run, there is nothing new to publish.
+            - name: Build the site
+              id: site
+              run: |
+                  node why-is-my-test-red/skills/failure-analyser/scripts/report-site.ts "$ANALYSES" "$SITE"
+                  for analysis in "$ANALYSES/$GITHUB_RUN_ID"/analysis-*; do
+                      page="${analysis##*-}.html"
+                      if [ -f "$SITE/$page" ]; then echo "page=$page" >> "$GITHUB_OUTPUT"; fi
+                  done
+
+            - name: Upload the site
+              if: steps.site.outputs.page != ''
+              uses: actions/upload-pages-artifact@v5
+              with:
+                  path: ${{ env.SITE }}
+
+    # The rights to publish are only here, where nothing but GitHub's own action runs.
+    deploy:
+        needs: build
+        if: needs.build.outputs.page != ''
+        runs-on: ubuntu-24.04
+        timeout-minutes: 15
+        permissions:
+            pages: write
+            id-token: write
+        environment:
+            name: github-pages
+            url: ${{ steps.address.outputs.report }}
+        steps:
+            - name: Deploy the site
+              id: deploy
+              uses: actions/deploy-pages@v5
+
+            - name: Link to the report
+              id: address
+              env:
+                  SITE: ${{ steps.deploy.outputs.page_url }}
+                  PAGE: ${{ needs.build.outputs.page }}
+              run: |
+                  echo "report=${SITE%/}/$PAGE" >> "$GITHUB_OUTPUT"
+                  echo "**[Open the public report](${SITE%/}/$PAGE)**. Anyone can read it, without signing in. [All failed builds]($SITE)" >> "$GITHUB_STEP_SUMMARY"

@@ -73,7 +73,7 @@
                 }
             ],
             "first_failing": 7000000218,
-            "prompt": "1 order search test fails since build 218 in the CI of example/shop. Please fix the cause.\n\nCommit 83c9a638 broke it: see line 31 of src/orders/SearchForm.tsx, which it added. The search button is now called \"Find orders\". The tests still look for \"Search\".\n\nWhat to do: The new name looks intended, so look for \"Find orders\" in the test. If it wasn't, give the button its old name back.\n\nCheck this against the code before you change anything. Then run tests/orders.spec.ts to verify the fix."
+            "prompt": "Order search: 1 test fails since build 218 in the CI of example/shop. Please fix the cause.\n\nCommit 83c9a638 broke it: see line 31 of src/orders/SearchForm.tsx, which it added. The search button is now called \"Find orders\". The tests still look for \"Search\".\n\nWhat to do: The new name looks intended, so look for \"Find orders\" in the test. If it wasn't, give the button its old name back.\n\nCheck this against the code before you change anything. Then run tests/orders.spec.ts to verify the fix."
         },
         {
             "area": "gift card",
@@ -209,7 +209,7 @@
                 }
             ],
             "first_failing": null,
-            "prompt": "1 wish list test fails in build 219 in the CI of example/shop. Please fix the cause.\n\nThe test signs in as a user that the test data doesn't have.\n\nWhat to do: Add that user to the test data, or sign in as one of its users.\n\nCheck this against the code before you change anything. Then run tests/wishList.spec.ts to verify the fix."
+            "prompt": "Wish list: 1 test fails in build 219 in the CI of example/shop. Please fix the cause.\n\nThe test signs in as a user that the test data doesn't have.\n\nWhat to do: Add that user to the test data, or sign in as one of its users.\n\nCheck this against the code before you change anything. Then run tests/wishList.spec.ts to verify the fix."
         }
     ]
 }

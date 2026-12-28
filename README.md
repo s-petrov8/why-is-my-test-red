@@ -2,7 +2,7 @@
 
 A Claude Code plugin that explains why a CI build's Playwright tests failed. It groups the failing tests by cause and gives each group a verdict, a confidence and evidence from the build's test output and application logs, the CI history and the commits between the last passing build and the failing one.
 
-For each cause you get a card with a timeline of the builds, the commit and its exact line that broke the tests, what the tests expected and got, and a button that copies a prompt for the fix.
+For each cause you get a card with a timeline of the builds, the commit and its exact line that broke the tests, what the tests expected and got, and a button that copies a prompt for the fix. With several causes, an overview at the top shows what broke when.
 
 `analyser/README.md` describes the analyser, its config, the evidence a build uploads, the answer format and how it is evaluated. An example project that uses it, a Playwright suite against OrangeHRM, lives in [s-petrov8/orangehrm](https://github.com/s-petrov8/orangehrm) under `e2e/`.
 
@@ -14,6 +14,7 @@ For each cause you get a card with a timeline of the builds, the commit and its 
 - `schema/answer.schema.json`: the contract for the `answer.json` the analyser writes.
 - `schema/report-text.schema.json` and `schema/report.schema.json`: the contracts for the report's texts and for everything it shows.
 - `.github/workflows/analyse.yml`: a reusable workflow that runs the analyser on a failed build of the calling repo.
+- `.github/workflows/publish.yml`: a reusable workflow that puts the reports on the calling repo's GitHub Pages site, for people without a GitHub account.
 - `.github/actions/upload-evidence/`: the action a project's builds use to upload the evidence the analyser reads.
 - `.github/workflows/ci.yml`: runs the script tests, the type check and the format check, lints the workflows, and draws two sample reports.
 
@@ -25,7 +26,7 @@ Run it from an empty working folder, with `--plugin-dir` set to a checkout of th
 claude -p --plugin-dir <checkout> --agent why-is-my-test-red:failure-analyser --model sonnet --effort medium --tools Bash,Read,Write --strict-mcp-config --permission-mode bypassPermissions "Explain why CI run <run id> of <owner/repo> failed. Your working folder is <empty folder>."
 ```
 
-In CI, a project calls `.github/workflows/analyse.yml` from a listener workflow, pinned to a release. `analyser/README.md` has the setup.
+In CI, a project calls `.github/workflows/analyse.yml` from a listener workflow, pinned to a release. `analyser/README.md` has the setup, and how to make the reports public.
 
 ## Known limits
 

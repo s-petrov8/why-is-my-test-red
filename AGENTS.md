@@ -8,7 +8,7 @@ The repo is the Claude Code plugin `why-is-my-test-red`: the failure analyser's 
 - `agents/failure-analyser.md`: the agent.
 - `skills/failure-analyser/SKILL.md`: the method. `skills/failure-analyser/scripts/`: the TypeScript scripts it runs, each with a `*.test.ts`.
 - `schema/answer.schema.json`: the `answer.json` contract. `schema/report-text.schema.json` and `schema/report.schema.json`: the report's contracts.
-- `.github/workflows/analyse.yml`: the reusable workflow. `.github/actions/upload-evidence/`: the evidence action. Both read files from the plugin by relative path, such as `skills/failure-analyser/scripts/`, so move none of those folders.
+- `.github/workflows/analyse.yml`: the reusable workflow. `.github/workflows/publish.yml`: the one that puts the reports on GitHub Pages. `.github/actions/upload-evidence/`: the evidence action. All three read files from the plugin by relative path, such as `skills/failure-analyser/scripts/`, so move none of those folders.
 - `.github/workflows/ci.yml`: the repo's own checks.
 
 ## Rules
