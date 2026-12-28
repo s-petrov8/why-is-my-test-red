@@ -142,7 +142,7 @@ export function when(date: string, thisYear?: number): string {
     return `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]}${year}, ${two(d.getUTCHours())}:${two(d.getUTCMinutes())} UTC`;
 }
 
-function capital(text: string): string {
+export function capital(text: string): string {
     return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
@@ -394,7 +394,7 @@ function valueNames(group: ReportGroup): {
 }
 
 /** Text that is HTML already, so it goes into the page as it is. */
-interface Html {
+export interface Html {
     html: string;
 }
 
@@ -409,7 +409,7 @@ export function escapeHtml(text: string): string {
 }
 
 /** Builds HTML from a template and escapes every value that isn't HTML yet. */
-function markup(
+export function markup(
     parts: TemplateStringsArray,
     ...values: (string | Html | Html[])[]
 ): Html {
@@ -451,7 +451,7 @@ h2{margin:0;font-size:18px;line-height:1.4;font-weight:600}
 .stop.quiet{flex-grow:1;min-width:16px}
 .stop::before,.stop::after{content:"";position:absolute;top:10px;width:50%;height:3px;background:var(--none)}
 .cell::before,.cell::after{position:absolute;top:9px;width:50%;height:2px;background:var(--none)}
-.cell[class*=in-]::before,.cell[class*=out-]::after{content:""}
+.cell[class*="in-"]::before,.cell[class*="out-"]::after{content:""}
 .stop::before,.cell::before{left:0}
 .stop::after,.cell::after{left:50%}
 .stop:first-child::before,.stop:last-child::after{display:none}
@@ -510,6 +510,9 @@ button:focus-visible,a:focus-visible,summary:focus-visible{outline:2px solid var
 details{font-size:14px;color:var(--soft)}
 summary{cursor:pointer}
 details ul{margin:8px 0 0;padding-left:20px;overflow-wrap:anywhere}
+.home{margin:0 4px 6px;font-size:14px}
+.builds{list-style:none;margin:0;padding:0}
+.causes{list-style:none;margin:6px 0 0;padding:0}
 `;
 
 const SCRIPT = `
@@ -610,28 +613,27 @@ const KEYS: [kind: BuildState | 'commit', words: string][] = [
 /** Draws the overview, with each row a link to its cause's card. */
 function overviewHtml({ columns, rows }: Overview, report: Report): Html {
     const dot = markup`<span class="dot"></span>`;
-    const quiet = (i: number): string => (columns[i].quiet ? ' quiet' : '');
-    const numbers = columns.map(({ build, quiet }) =>
+    const mark = markup`<span class="mark commit">${dot}</span>`;
+    const names = columns.map(({ build }) => capital(buildName(build)));
+    const numbers = columns.map(({ build, quiet }, i) =>
         quiet
             ? markup`<span class="cell quiet"></span>`
-            : markup`<a class="cell" href="${runUrl(report.repo, build)}" title="${capital(buildName(build))}">${shortName(build)}</a>`
+            : markup`<a class="cell" href="${runUrl(report.repo, build)}" title="${names[i]}">${shortName(build)}</a>`
     );
+    const cellHtml = ({ state, into, out, commit }: Cell, i: number): Html => {
+        const classes = [
+            'cell',
+            ...(columns[i].quiet ? ['quiet'] : []),
+            ...(into === null ? [] : [`in-${into}`]),
+            ...(out === null ? [] : [`out-${out}`]),
+        ].join(' ');
+        return state === null
+            ? markup`<span class="${classes}"></span>`
+            : markup`<span class="${classes} ${state.replace(' ', '-')}" title="${names[i]}, ${STATE_WORDS[state]}">${commit ? mark : NOTHING}${dot}</span>`;
+    };
     const items = rows.map(({ group, cells }, row) => {
-        const dots = cells.map(({ state, into, out, commit }, i) => {
-            const classes = [
-                `cell${quiet(i)}`,
-                ...(state === null ? [] : [state.replace(' ', '-')]),
-                ...(into === null ? [] : [`in-${into}`]),
-                ...(out === null ? [] : [`out-${out}`]),
-            ].join(' ');
-            const mark = markup`<span class="mark commit">${dot}</span>`;
-            const words =
-                state === null
-                    ? ''
-                    : `${capital(buildName(columns[i].build))}, ${STATE_WORDS[state]}`;
-            return markup`<span class="${classes}" title="${words}">${commit ? mark : NOTHING}${state === null ? NOTHING : dot}</span>`;
-        });
-        return markup`<li><a class="row" href="#${cardId(row)}" aria-label="${headline(group)}, ${verdictWords(group).tag}"><span class="what"><b>${nameOf(group)}</b><span class="count">${testCount(group)}</span></span><span class="cells">${dots}</span><span class="kind">${verdictWords(group).tag}</span></a></li>
+        const { tag } = verdictWords(group);
+        return markup`<li><a class="row" href="#${cardId(row)}" aria-label="${headline(group)}, ${tag}"><span class="what"><b>${nameOf(group)}</b><span class="count">${testCount(group)}</span></span><span class="cells">${cells.map(cellHtml)}</span><span class="kind">${tag}</span></a></li>
 `;
     });
     const used = new Set(
@@ -654,7 +656,7 @@ ${items}</ol>
 }
 
 /** Names the card of a cause, so a row of the overview can link to it. */
-function cardId(row: number): string {
+export function cardId(row: number): string {
     return `cause-${row + 1}`;
 }
 
@@ -697,41 +699,59 @@ function noGroupsTitle(report: Report): string {
 }
 
 /**
- * Builds the web page: one card per group, or a note for a build with none.
- * Several groups get an overview above their cards, in the same order. The
- * page's policy lets the browser run only its own script and style.
+ * Puts a page around its content. The page's policy lets the browser run only
+ * its own script and style, and it asks search engines to leave the page out.
  */
-export function htmlPage(report: Report): string {
-    const { failing_build: build, note, stopped_early } = report;
-    const groups = oldestFirst(report.groups);
-    const causes = overview(report);
-    const name = buildName(build);
-    const policy = `default-src 'none'; style-src ${hashOf(STYLE)}; script-src ${hashOf(SCRIPT)}; base-uri 'none'; form-action 'none'`;
-    const about = [
-        report.repo,
-        ...(build.created_at === null ? [] : [when(build.created_at)]),
-        ...(groups.length > 1 ? [`failed for ${groups.length} reasons`] : []),
-    ].join(' · ');
+export function pageAround(title: string, content: Html, script = ''): string {
+    const policy = [
+        `default-src 'none'`,
+        `style-src ${hashOf(STYLE)}`,
+        ...(script === '' ? [] : [`script-src ${hashOf(script)}`]),
+        `base-uri 'none'`,
+        `form-action 'none'`,
+    ].join('; ');
     return markup`<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
 <meta http-equiv="Content-Security-Policy" content="${policy}">
-<title>Why ${name} failed</title>
+<title>${title}</title>
 <style>${{ html: STYLE }}</style>
 </head>
 <body>
 <main>
+${content}</main>
+${script === '' ? NOTHING : markup`<script>${{ html: script }}</script>`}
+</body>
+</html>
+`.html;
+}
+
+/**
+ * Builds the web page: one card per group, or a note for a build with none.
+ * Several groups get an overview above their cards, in the same order.
+ * @param report - the parsed report.json
+ * @param home - where the list of all reports is, when the page is on a site
+ */
+export function htmlPage(report: Report, home?: string): string {
+    const { failing_build: build, note, stopped_early } = report;
+    const groups = oldestFirst(report.groups);
+    const causes = overview(report);
+    const name = buildName(build);
+    const about = [
+        report.repo,
+        ...(build.created_at === null ? [] : [when(build.created_at)]),
+        ...(groups.length > 1 ? [`failed for ${groups.length} reasons`] : []),
+    ].join(' · ');
+    const content = markup`${home === undefined ? NOTHING : markup`<p class="home">${link(home, 'All failed builds')}</p>`}
 <h1>${link(runUrl(report.repo, build), capital(name))} · ${about}</h1>
 ${stopped_early === null ? NOTHING : markup`<p class="stopped">${stopped_early}</p>`}
 ${note === null ? NOTHING : markup`<article class="card"><h2>${noGroupsTitle(report)}</h2><p>${note}</p></article>`}
 ${causes === null ? NOTHING : overviewHtml(causes, report)}
-${groups.map((group, row) => groupHtml(group, row, report))}</main>
-<script>${{ html: SCRIPT }}</script>
-</body>
-</html>
-`.html;
+${groups.map((group, row) => groupHtml(group, row, report))}`;
+    return pageAround(`Why ${name} failed`, content, SCRIPT);
 }
 
 /** Escapes a text for Markdown, so it shows as written, also in a table. */

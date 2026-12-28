@@ -498,6 +498,18 @@ void describe('htmlPage', () => {
         assert.doesNotMatch(visible(htmlPage(ONE)), /\+ return items/);
     });
 
+    void it('links to the list of reports only on a site', () => {
+        assert.doesNotMatch(htmlPage(ONE), /All failed builds/);
+        assert.match(
+            htmlPage(ONE, 'index.html'),
+            /<a href="index\.html">All failed builds<\/a>/
+        );
+    });
+
+    void it('asks search engines to leave it out', () => {
+        assert.match(htmlPage(ONE), /<meta name="robots" content="noindex">/);
+    });
+
     void it('notes a build that stopped early and one with no failing test', () => {
         assert.ok(
             visible(htmlPage(FOUR)).includes(
