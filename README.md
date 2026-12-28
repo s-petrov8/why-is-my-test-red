@@ -37,6 +37,12 @@ These cases are not tested, or hardly. Double-check the answer when one of them 
 - **Sonnet:** the default model, in CI on the current rules and on causes several builds back. The builds checked in CI with the current rules ran on Opus 5.5, which the `model` input selects.
 - **A crashed build:** the tests that ran are counted for any kind of stop, but the only stopped build explained from start to finish hit a time limit.
 
+These setups go wrong today:
+
+- **A suite split over several jobs:** the analyser reads only one part of each earlier build, so a test from another part looks new. Run the whole suite in one job.
+- **Several browsers in one build:** a test's id doesn't hold its browser, so the answer can't say in which one it failed.
+- **App logs with a time it can't read:** no log line is then matched to a test. `docker compose logs --timestamps` adds a time it can.
+
 ## Develop
 
 Needs Node 22.18 or later.
