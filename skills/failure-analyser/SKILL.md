@@ -68,7 +68,7 @@ timeout 180 gh run download "$FAILING" -R "$TEST_REPO" -D evidence/failing
 
 Network commands can hang. Run every `gh run download`, `git clone` and `git fetch` under `timeout 180`, as here; if one times out, delete what it left and run it once more. In zsh, a `:` right after `$name` starts a modifier, so `git show $C:src/x.php` breaks: write `${C}:src/x.php`.
 
-Each run of a build is one artifact, `evidence/failing/<artifact_prefix>N/` (the prefix is in the config, step 2), with `json-report/results.json`, `playwright-report/`, `test-results/`, `app-logs/` and the build record, step 2. A run without `json-report/` ran no tests: read its job log with `gh run view "$FAILING" -R "$TEST_REPO" --log-failed` to see which step failed. A run with no artifact at all was cancelled or timed out before the upload: read its conclusion in the `jobs` of `run-failing.json`. A failed build with no failing test failed outside the tests or stopped before one failed: read `--log-failed`, write `answer.json` with empty `groups` and name the failed step in the report's `note`, step 10. Step 3's count still applies to every run that has a report.
+Each run of a build is one artifact, `evidence/failing/<artifact_prefix>N/` (the prefix is in the config, step 2). The runs either repeat the whole suite or are the parts of a suite split over several jobs, each with its own tests. Each holds `json-report/results.json`, `playwright-report/`, `test-results/`, `app-logs/` and the build record, step 2. A run without `json-report/` ran no tests: read its job log with `gh run view "$FAILING" -R "$TEST_REPO" --log-failed` to see which step failed. A run with no artifact at all was cancelled or timed out before the upload: read its conclusion in the `jobs` of `run-failing.json`. A failed build with no failing test failed outside the tests or stopped before one failed: read `--log-failed`, write `answer.json` with empty `groups` and name the failed step in the report's `note`, step 10. Step 3's count still applies to every run that has a report.
 
 ### 2. Read which code the failing build ran
 
@@ -97,7 +97,7 @@ else C=$(git -C repos/tests log --all -1 --diff-filter=AM --format=%H -- "$CONFI
 node "${CLAUDE_SKILL_DIR}/scripts/config.ts" config.yml > config.json && cat config.json
 ```
 
-`config.json` holds `test_workflow` (the workflow file whose runs are the builds), `artifact_prefix` (each run's artifact is the prefix and the run number), `test_paths` (git pathspecs of the test code, which step 6 uses to tell a test change from an app change) and `logs` (each app log's `path` inside an artifact, with `about`, what it holds). Read its values with `jq -r` wherever the steps below use them.
+`config.json` holds `test_workflow` (the workflow file whose runs are the builds), `artifact_prefix` (each run's artifact is the prefix and the run or part number), `test_paths` (git pathspecs of the test code, which step 6 uses to tell a test change from an app change) and `logs` (each app log's `path` inside an artifact, with `about`, what it holds). Read its values with `jq -r` wherever the steps below use them.
 
 ### 3. List the failures
 
@@ -115,14 +115,15 @@ The id is `<spec path> > <describe titles> > <test title>`, joined with `>` and 
 The spec path in an id is relative to the folder of the Playwright config, which need not be the repo root: a suite under `e2e/` with `e2e/playwright.config.ts` has ids starting `tests/...` for the repo file `e2e/tests/...`. Find that folder in the test repo at the failing `test_sha`:
 
 ```bash
+REPORT=$(ls evidence/failing/"$(jq -r .artifact_prefix config.json)"*/json-report/results.json | head -n 1)
 git -C repos/tests ls-tree -r -z --name-only <failing test_sha> \
-    | node "${CLAUDE_SKILL_DIR}/scripts/test-root.ts" evidence/failing/"$(jq -r .artifact_prefix config.json)"1/json-report/results.json "$TEST_REPO" > test-root.txt
+    | node "${CLAUDE_SKILL_DIR}/scripts/test-root.ts" "$REPORT" "$TEST_REPO" > test-root.txt
 echo "exit $?"; TEST_ROOT=$(cat test-root.txt); echo "test root: '${TEST_ROOT}'"
 ```
 
 `TEST_ROOT` is empty for a config at the repo root, else the folder with a trailing `/`. Exit 3 means more than one folder of the repo fits the report and nothing in the evidence tells them apart; the script names the candidates and doesn't guess. Then try each candidate in the git commands below, keep the one whose paths exist at `test_sha`, say in each group's evidence that the test root was ambiguous, and lower the confidence. Shell variables don't outlive one command, so start each later command that uses it with `TEST_ROOT=$(cat test-root.txt)`. The spec's repo path is `${TEST_ROOT}<spec path>`. Use the repo path wherever git or `test_paths` is involved, as in `git log -- "${TEST_ROOT}<spec path>"`, `git show "<sha>:${TEST_ROOT}<spec path>"` or matching a diff's file names, and the id everywhere in `answer.json`.
 
-Every test that failed in any run of the failing build must end up in exactly one group. Note for each one whether it failed in some runs of the build and passed in others.
+Every test that failed in any run of the failing build must end up in exactly one group. Note for each one whether it failed in some runs of the build and passed in others. A run without the test, such as another part of a split suite, says nothing about it: it is not a pass.
 
 A run can stop partway, for example at a time limit, and its report then holds tests that never ran. Count them with this skill's script, never by hand:
 
@@ -200,26 +201,28 @@ gh run list -R "$TEST_REPO" --workflow "$(jq -r .test_workflow config.json)" --s
     --jq 'sort_by(.createdAt) | reverse | .[] | [.databaseId, .createdAt, .conclusion, .headSha, .number] | @tsv' > history.tsv
 ```
 
-Step 10's script reads `history.tsv` and the reports below too, so keep these columns and folder names. A run's conclusion doesn't matter: a failed run still shows which tests passed. Keep it cheap. For each run in `history.tsv`, in order, and only while some failing test has no last pass yet, check its artifacts, then download one and read its report:
+Step 10's script reads `history.tsv` and the reports below too, so keep these columns and folder names. A run's conclusion doesn't matter: a failed run still shows which tests passed. Keep it cheap. For each run in `history.tsv`, in order, and only while some failing test has no last pass yet, check its artifacts, then download all of its runs and read their reports together. Never read only one: in a split suite, a test can be in any part, and in another part than in the failing build, because the parts shift when tests are added.
 
 ```bash
 gh api -X GET "repos/$TEST_REPO/actions/runs/<run id>/artifacts" --jq '.artifacts[] | [.name, .expired] | @tsv'
-timeout 180 gh run download <run id> -R "$TEST_REPO" -n "$(jq -r .artifact_prefix config.json)1" -D evidence/history/<run id>
+timeout 180 gh run download <run id> -R "$TEST_REPO" -p "$(jq -r .artifact_prefix config.json)*" -D evidence/history/<run id>
 node "${CLAUDE_SKILL_DIR}/scripts/history-outcomes.ts" \
     evidence/failing/"$(jq -r .artifact_prefix config.json)"*/json-report/results.json \
-    evidence/history/<run id>/json-report/results.json
+    evidence/history/<run id>
 ```
 
-This prints one line for each test that failed in any run of the failing build. Each line has the test's id, a tab, and its outcome in that history run:
+Each artifact gets its own folder, `evidence/history/<run id>/<artifact_prefix>N/`. If the download times out, delete what it left and fetch the artifacts one by one, with `-n <artifact name> -D evidence/history/<run id>/<artifact name>`.
+
+The script looks for each test in all of the build's reports. It prints one line for each test that failed in any run of the failing build. Each line has the test's id, a tab, and its outcome in that history run:
 
 - `passed`;
 - `failed: <first line of its error>`;
-- `flaky`: it failed, then passed on a retry;
+- `flaky`: it failed, then passed on a retry, or it failed in one of the build's reports and passed in another;
 - `skipped`;
 - `interrupted`: the run stopped during the test, which says nothing about the test;
-- `absent`: the test is not in the report.
+- `absent`: the test is in none of the build's reports.
 
-The ids are step 3's, even when the two runs checked out into different folders. Only `passed` counts as a pass. If the first run's artifact is missing, take another one from the listing. Artifacts expire after the workflow's retention period, and every run has the same one, so once a run's artifacts are all `expired`, every older run's are too: stop the walk there. A group left without a last pass then says so, as described below.
+The ids are step 3's, even when the two runs checked out into different folders. Only `passed` counts as a pass. A `warning` that reports are missing means a part of that build can't be read, so `absent` there says nothing about the test: treat it as a run with no report. Artifacts expire after the workflow's retention period, and every run has the same one, so once a run's artifacts are all `expired`, every older run's are too: stop the walk there. A group left without a last pass then says so, as described below.
 
 **Only runs on the failing build's line of history count.** A run counts when its app commit and its test commit are both ancestors of the failing build's. A branch merged into that line keeps its runs; unmerged work, such as another branch on the fork or a test-repo branch still under review, is skipped. Check the test commit first, before any download: a run's `headSha` in `history.tsv` is its `test_sha`. Then take the run's app commit from its record, read as in step 2, and check that too.
 
@@ -242,13 +245,13 @@ For each still-open test, write down per counted run whether it passed, failed (
 For each test's last passing run, record the run id, its app commit and its test commit, read as in step 2. The answer's `ohrm_sha` is the app commit, and stays `null` for an older run on the released image, but keep the tag's commit from the check for step 6. If a test didn't pass in any counted run, its group's `last_passed` and `first_failing` are `null`, and its `explanation` and the report's `no_pass` give the reason in plain words, the first of these that fits:
 
 - there are no earlier builds: no run in `history.tsv` counts;
-- the test is new: it is absent from every counted report;
+- the test is new: it is absent from every counted run, and none of those runs has a missing report;
 - older builds' files are deleted: the walk stopped at a run whose artifacts are all `expired`;
 - no pass in the last N builds, with the number of runs in `history.tsv`, at most 30.
 
 What a missing pass means for the verdict depends on what the runs showed:
 
-- **Absent from every counted report**: the test is new. Find the test-repo commit that added it, with `git -C repos/tests log --format='%H %s' -S '<test title>' -- "${TEST_ROOT}<spec path>"`, and read that commit: a new test that fails on its first run usually points at the test or at what it assumes about the app.
+- **Absent from every counted run, with no report missing**: the test is new. Find the test-repo commit that added it, with `git -C repos/tests log --format='%H %s' -S '<test title>' -- "${TEST_ROOT}<spec path>"`, and read that commit: a new test that fails on its first run usually points at the test or at what it assumes about the app.
 - **Failed the same way in every counted report**: the failure predates the window, so the recent commits didn't cause it. Weigh it by its own evidence, such as the error, the logs and the test code, not by the commits.
 - **Otherwise**, for example skipped or with no report: the verdict is normally `undetermined`.
 
@@ -293,7 +296,7 @@ The app commits are those from step 5, with the tag's commit for a released imag
 
 Read every commit's diff in full, not only its message: messages can be misleading and a small change can hide among ordinary ones. Note what each commit changes in behaviour, such as a comparison, a condition, a default, a validation, a status code, a label or a response field.
 
-Compare the application logs too: the same test's window in its last passing run against the failing build. For the passing run, run the log-window script on that run's artifact with the tests' ids after the config, `node "${CLAUDE_SKILL_DIR}/scripts/log-windows.ts" evidence/history/<run id> config.json "<test id>" ... > log-windows-<run id>.txt`, and read its section 4, which lays out those tests' windows whatever their status. An error or status that appears only in the failing build is strong evidence. Errors present in both are background noise.
+Compare the application logs too: the same test's window in its last passing run against the failing build. For the passing run, run the log-window script on the artifact whose report holds the test, with the tests' ids after the config, `node "${CLAUDE_SKILL_DIR}/scripts/log-windows.ts" evidence/history/<run id>/<artifact_prefix>N config.json "<test id>" ... > log-windows-<run id>.txt`, and read its section 4, which lays out those tests' windows whatever their status. An error or status that appears only in the failing build is strong evidence. Errors present in both are background noise.
 
 ### 7. Group the failures and connect each group to evidence
 

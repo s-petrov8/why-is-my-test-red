@@ -2,10 +2,12 @@ import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import {
+    cpSync,
     existsSync,
     mkdirSync,
     mkdtempSync,
     readFileSync,
+    renameSync,
     rmSync,
     writeFileSync,
 } from 'node:fs';
@@ -532,6 +534,27 @@ void describe('report-data command line', () => {
         assert.match(
             group.prompt ?? '',
             /Then run e2e\/tests\/cart\.spec\.ts to verify the fix\.$/
+        );
+    });
+
+    void it('reads every part of an earlier build of a split suite', () => {
+        const build = path.join(root, 'evidence/history/2');
+        const whole = path.join(root, 'whole');
+        renameSync(build, whole);
+        const at = 'evidence/history/2/evidence-run';
+        write(`${at}-1/json-report/results.json`, playwright({}));
+        cpSync(whole, path.join(root, `${at}-2`), { recursive: true });
+        write('report-text.json', textOf(words));
+        const { status, output } = run();
+        rmSync(build, { recursive: true });
+        renameSync(whole, build);
+        assert.equal(status, 0, output);
+        const report = JSON.parse(
+            readFileSync(path.join(root, 'report.json'), 'utf8')
+        ) as Report;
+        assert.deepEqual(
+            report.groups[0].builds.map(({ state }) => state),
+            ['passed', 'other cause', 'failed', 'failed']
         );
     });
 

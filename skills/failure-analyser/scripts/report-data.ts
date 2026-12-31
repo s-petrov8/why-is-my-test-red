@@ -17,7 +17,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { answerErrors } from './check-answer.ts';
 import { ID_SEPARATOR } from './failing-tests.ts';
-import { historyOutcomes } from './history-outcomes.ts';
+import { buildArtifacts, historyOutcomes, REPORT } from './history-outcomes.ts';
 import { compileSchema } from './json-schema.ts';
 import {
     headline,
@@ -33,9 +33,6 @@ import {
     type ReportGroup,
 } from './report-page.ts';
 import { stoppedNote, type StoppedRun } from './tests-run.ts';
-
-/** Where a run's Playwright report is in its artifact. */
-const REPORT = path.join('json-report', 'results.json');
 
 /** The longest quoted line the report shows whole. */
 const LINE_LENGTH = 240;
@@ -407,6 +404,14 @@ function appCommit(artifact: string): string | undefined {
     return undefined;
 }
 
+/** Reads the reports of a build's artifacts; one without a report is left out. */
+function readReports(artifacts: string[]): unknown[] {
+    return artifacts
+        .map((artifact) => path.join(artifact, REPORT))
+        .filter((file) => existsSync(file))
+        .map(readJson);
+}
+
 /** The commits a build ran, as far as they are known. */
 interface Code {
     tests: string;
@@ -447,10 +452,7 @@ class Folder {
         const artifacts = existsSync(evidence)
             ? readdirSync(evidence).map((name) => path.join(evidence, name))
             : [];
-        this.reports = artifacts
-            .map((artifact) => path.join(artifact, REPORT))
-            .filter((file) => existsSync(file))
-            .map(readJson);
+        this.reports = readReports(artifacts);
         this.code = {
             tests: String(field(run, 'headSha')),
             app: artifacts.map(appCommit).find((sha) => sha !== undefined),
@@ -463,15 +465,23 @@ class Folder {
         return existsSync(file) ? readFileSync(file, 'utf8') : '';
     }
 
-    private artifact(run: number): string {
-        return path.join(this.root, 'evidence', 'history', String(run));
+    /** Lists an earlier build's downloaded artifacts, one per run. */
+    private artifacts(run: number): string[] {
+        return buildArtifacts(
+            path.join(this.root, 'evidence', 'history', String(run))
+        );
     }
 
     private codeOf(run: number): Code | undefined {
         if (run === this.failing.run_id) return this.code;
         const known = this.history.find(({ run_id }) => run_id === run);
         return (
-            known && { tests: known.sha, app: appCommit(this.artifact(run)) }
+            known && {
+                tests: known.sha,
+                app: this.artifacts(run)
+                    .map(appCommit)
+                    .find((sha) => sha !== undefined),
+            }
         );
     }
 
@@ -523,9 +533,9 @@ class Folder {
     }
 
     private state(run: number, group: AnswerGroup): BuildState | undefined {
-        const file = path.join(this.artifact(run), REPORT);
-        if (!existsSync(file) || !this.isOnLine(run)) return undefined;
-        const outcomes = historyOutcomes(this.reports, readJson(file));
+        const reports = readReports(this.artifacts(run));
+        if (reports.length === 0 || !this.isOnLine(run)) return undefined;
+        const outcomes = historyOutcomes(this.reports, reports);
         return stateOf(
             outcomes
                 .filter(([id]) => group.tests.includes(id))
