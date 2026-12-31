@@ -13,10 +13,11 @@ For each cause you get a card with a timeline of the builds, the commit and its 
 - `skills/failure-analyser/`: the analyser's method, `SKILL.md`, and the scripts it runs, with their unit tests.
 - `schema/answer.schema.json`: the contract for the `answer.json` the analyser writes.
 - `schema/report-text.schema.json` and `schema/report.schema.json`: the contracts for the report's texts and for everything it shows.
+- `agent-run/`: runs the agent in CI inside its limits on network, files and credentials, with a test of them.
 - `.github/workflows/analyse.yml`: a reusable workflow that runs the analyser on a failed build of the calling repo.
 - `.github/workflows/publish.yml`: a reusable workflow that puts the reports on the calling repo's GitHub Pages site, for people without a GitHub account.
 - `.github/actions/upload-evidence/`: the action a project's builds use to upload the evidence the analyser reads.
-- `.github/workflows/ci.yml`: runs the script tests, the type check and the format check, lints the workflows, and draws two sample reports.
+- `.github/workflows/ci.yml`: runs the script tests, the type check, the format check and the test of the agent's limits, lints the workflows, and draws two sample reports.
 
 ## Use it
 
