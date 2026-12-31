@@ -19,6 +19,10 @@ agents/
 skills/failure-analyser/
     SKILL.md             the analyser's method
     scripts/             the scripts the skill runs, with their unit tests
+agent-run/
+    run.sh               runs the agent inside its limits, for the workflow
+    settings.json        the limits
+    install.sh           installs Claude Code and its sandbox on the runner
 schema/
     answer.schema.json       the answer.json contract
     report-text.schema.json  the contract for the analyser's texts in the report
@@ -120,13 +124,19 @@ The reusable workflow takes:
 - the secret `api_key`: the key for the endpoint. Give this or `oauth_token`.
 - the secret `oauth_token`: a Claude subscription token from `claude setup-token`, for Anthropic's own endpoint. When both are set, Claude Code uses the API key.
 
-Opus 5.5 needs Claude Code 2.1.280 or later; the workflow installs 2.1.341.
+Opus 5.5 needs Claude Code 2.1.280 or later; the workflow installs 2.1.341 (`agent-run/install.sh`).
 
 The project sets the secret `ANTHROPIC_API_KEY` and, optionally, the variables `ANALYSER_MODEL` and `ANALYSER_BASE_URL`.
 
 The workflow analyses a run of the calling repo, through `gh` with the job's own token, so the listener's job grants `actions: read` and `contents: read`. It checks out this plugin at the commit the caller pinned, read from `job.workflow_repository` and `job.workflow_sha`, so a project on `v0.4.0` runs `v0.4.0`'s skill. The answer goes only to the run, unless the project publishes its reports as described below. The job summary holds the short version of the report, described below, and links to the full one, the artifact `why-is-my-test-red-<run_id>.html`, which opens in the browser. `answer.json`, `report.json` and the agent log are in the artifact `analysis-<run_id>`. When the analyser wrote no report, the summary says so and gives what `answer.json` says of each group. The workflow runs `check-answer.ts` on the answer, with the failing build's reports when they exist. An answer that breaks a rule fails the job, with the errors in the summary and in `answer-check.txt` in the artifact.
 
-The agent's shell commands run without the API key or the subscription token: the step sets `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB`, which strips credentials from Claude Code's subprocesses and leaves `GH_TOKEN` in place for `gh` and `git`. On Linux it also runs every command in Claude Code's sandbox, so the workflow installs `bubblewrap` and `socat`, starts the agent in its working folder, the only folder the commands can write to, and allows network access only to GitHub's hosts and the blob storage its artifacts and logs come from.
+The agent runs inside limits, which `agent-run/run.sh` and `agent-run/settings.json` set. Claude Code's sandbox runs every shell command of the agent, and no command can ask to leave it:
+
+- **Network:** commands reach only GitHub's hosts and the blob storage its artifacts and logs come from. Any other host is refused.
+- **Files:** commands and the Write tool write only to the working folder. They can't change the plugin's scripts, which later steps run outside the sandbox.
+- **Credentials:** commands don't get the API key or the subscription token. `GH_TOKEN` stays, for `gh` and `git`; it can only read.
+
+If the sandbox can't start, the agent doesn't either. The CI job `agent-limits` checks these limits on every pull request of this repo, with the real Claude Code and a made-up Claude API (`npm run test:limits`, on Linux). Two openings remain: GitHub is itself a place a command could send data to, and the sandbox goes by the host's name, so it is not a firewall.
 
 The analyser reads every repo through the job's token, which reaches only the calling repo. So a private app repo is supported only when it is the calling repo itself; a private app repo elsewhere can't be cloned yet. A public app repo needs no token.
 
