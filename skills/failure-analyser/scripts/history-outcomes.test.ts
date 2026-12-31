@@ -14,6 +14,7 @@ import { fileURLToPath } from 'node:url';
 import { failingTestIds, parseReport } from './failing-tests.ts';
 import {
     buildOutcome,
+    failingProjects,
     firstErrorLine,
     historyOutcomes,
     outcome,
@@ -306,5 +307,45 @@ void describe('history-outcomes command', () => {
         });
         assert.equal(run.status, 2);
         assert.match(run.stderr, /Usage/);
+    });
+});
+
+void describe('several browsers', () => {
+    const report = (statuses: Record<string, string>): unknown => ({
+        config: { rootDir: '/r', configFile: '/r/playwright.config.ts' },
+        suites: [
+            {
+                title: 'a.spec.ts',
+                file: 'a.spec.ts',
+                specs: [
+                    {
+                        title: 'adds up',
+                        file: 'a.spec.ts',
+                        tests: Object.entries(statuses).map(
+                            ([projectName, status]) => ({ projectName, status })
+                        ),
+                    },
+                ],
+            },
+        ],
+    });
+    const ID = 'a.spec.ts > adds up';
+    const now = report({ webkit: 'unexpected', chromium: 'expected' });
+
+    void it('lists where a test fails and passes', () => {
+        assert.deepEqual(
+            [...failingProjects([now])],
+            [[ID, { fails: ['webkit'], passes: ['chromium'] }]]
+        );
+    });
+
+    void it('looks an earlier outcome up in the browser that fails now', () => {
+        const before = report({ webkit: 'expected', chromium: 'unexpected' });
+        assert.deepEqual(historyOutcomes([now], [before]), [[ID, 'passed']]);
+    });
+
+    void it('takes every browser when the failing one is not there', () => {
+        const before = report({ safari: 'expected' });
+        assert.deepEqual(historyOutcomes([now], [before]), [[ID, 'passed']]);
     });
 });

@@ -3,9 +3,10 @@
 #
 #   run.sh <working folder> <model> <prompt>
 #
-# settings.json beside this file holds the limits. Shell commands run in Claude Code's sandbox:
-# they write only to the working folder, reach only GitHub and the blob storage its artifacts
-# and logs come from, can't leave the sandbox, and don't get the Claude credentials. The Write
+# prepare.ts has filled the working folder, so the agent needs nothing else. settings.json beside
+# this file holds the limits. Shell commands run in Claude Code's sandbox: they write only to the
+# working folder, reach no other machine, can't leave the sandbox, and don't get the Claude
+# credentials. The Write
 # tool, which runs outside the sandbox, is held to the working folder too. A folder that takes
 # writes elsewhere would let a command change a script that a later step runs without limits.
 # If the sandbox can't start, neither does the agent.
@@ -16,9 +17,8 @@ set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$1"
 # CLAUDE_CODE_SUBPROCESS_ENV_SCRUB must stay off: on Linux it opens the home and temp folders
-# to the commands' writes. gh keeps its cache in the home folder unless told otherwise.
-unset CLAUDE_CODE_SUBPROCESS_ENV_SCRUB
-export XDG_CACHE_HOME="$PWD/.cache"
+# to the commands' writes. The agent has no use for a GitHub token.
+unset CLAUDE_CODE_SUBPROCESS_ENV_SCRUB GH_TOKEN GITHUB_TOKEN
 # Settings come only from settings.json and the user's own, never from files in the working
 # folder, which holds clones and evidence. A plugin's agent goes by <plugin>:<agent>.
 exec claude -p --settings "$here/settings.json" --setting-sources user \

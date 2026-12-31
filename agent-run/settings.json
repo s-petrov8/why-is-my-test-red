@@ -14,12 +14,7 @@
         },
         "network": {
             "strictAllowlist": true,
-            "allowedDomains": [
-                "github.com",
-                "*.github.com",
-                "*.githubusercontent.com",
-                "*.blob.core.windows.net"
-            ]
+            "allowedDomains": []
         }
     }
 }

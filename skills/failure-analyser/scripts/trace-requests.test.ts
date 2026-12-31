@@ -197,3 +197,35 @@ void describe('trace-requests command', () => {
         assert.match(run.stderr, /no \*\.network file/);
     });
 });
+
+void describe('the trace of a newer Playwright', () => {
+    void it('names a body by its path in the trace', () => {
+        const line = JSON.stringify({
+            type: 'resource-snapshot',
+            snapshot: {
+                request: {
+                    method: 'POST',
+                    url: '/orders',
+                    postData: { text: '', _file: 'resources/a1.json' },
+                },
+                response: {
+                    status: 201,
+                    content: { _file: 'resources/b2.json' },
+                },
+            },
+        });
+        const [request] = parseNetwork(line, '0');
+        assert.equal(request.requestFile, 'a1.json');
+        assert.equal(request.responseFile, 'b2.json');
+    });
+
+    void it('ignores a path that leads elsewhere', () => {
+        const line = JSON.stringify({
+            type: 'resource-snapshot',
+            snapshot: {
+                response: { content: { _file: 'resources/../../x.json' } },
+            },
+        });
+        assert.equal(parseNetwork(line, '0')[0].responseFile, undefined);
+    });
+});

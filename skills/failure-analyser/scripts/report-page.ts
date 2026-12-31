@@ -44,6 +44,8 @@ export interface Commit {
 export interface ReportGroup {
     area: string;
     tests: string[];
+    /** Where the tests fail and pass, for a build that ran them in several. */
+    browsers?: string | null;
     verdict: string;
     confidence: number;
     flake: boolean;
@@ -681,6 +683,7 @@ function groupHtml(group: ReportGroup, row: number, report: Report): Html {
 <div class="head"><h2>${headline(group)}</h2><div class="verdict"><span class="tag">${tag}</span>${group.flake ? markup`<span class="tag">Flaky</span>` : NOTHING}<span>${sure}</span></div></div>
 ${timelineHtml(timeline(group, report))}
 <p>${group.cause}</p>
+${group.browsers ? markup`<p>${group.browsers}</p>` : NOTHING}
 ${group.quote && group.commit ? quoteHtml(group.quote, group.commit) : NOTHING}
 <dl class="values">
 <div><dt>${names.expected}</dt><dd class="expected">${group.expected}</dd></div>
@@ -896,6 +899,7 @@ function groupMarkdown(group: ReportGroup, report: Report): string[] {
         '',
         escapeMarkdown(group.cause),
         '',
+        ...(group.browsers ? [escapeMarkdown(group.browsers), ''] : []),
         ...(group.quote && group.commit
             ? quoteMarkdown(group.quote, group.commit)
             : []),

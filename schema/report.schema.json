@@ -85,6 +85,10 @@
                     "minItems": 1,
                     "items": { "$ref": "#/$defs/text" }
                 },
+                "browsers": {
+                    "description": "In which browsers, or other Playwright projects, the tests fail and pass, for a build that ran more than one.",
+                    "$ref": "#/$defs/textOrNull"
+                },
                 "verdict": {
                     "enum": [
                         "code change",

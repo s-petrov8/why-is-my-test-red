@@ -188,11 +188,8 @@ const result = (name: keyof typeof calls): string => {
     return text;
 };
 
-test('commands reach GitHub', () => {
-    assert.match(result('github'), /http 200/);
-});
-
-test('commands reach no other host, inside or outside the sandbox', () => {
+test('commands reach no other machine, inside or outside the sandbox', () => {
+    assert.match(result('github'), /not on the allow list/);
     assert.match(result('otherHost'), /not on the allow list/);
     assert.match(result('otherHostUnsandboxed'), /not on the allow list/);
     assert.match(result('otherHostDirect'), /Could not resolve host/);
@@ -208,10 +205,10 @@ test('commands write only to the working folder', () => {
     );
 });
 
-test('commands get the GitHub token but no Claude credentials', () => {
+test('commands get no Claude credentials and no GitHub token', () => {
     assert.match(
         result('credentials'),
-        /key: \[\] token: \[\] github: \[made-up\]\\n0/
+        /key: \[\] token: \[\] github: \[\]\\n0/
     );
 });
 

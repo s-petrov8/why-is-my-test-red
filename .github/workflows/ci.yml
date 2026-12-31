@@ -32,6 +32,22 @@ jobs:
                   node-version-file: .nvmrc
             - run: ./agent-run/install.sh
             - run: npm run test:limits
+    # Checks that the HTML and blob reports of old and new Playwright versions still give the same
+    # results as the JSON report. Their format isn't documented, so a new version can change it.
+    playwright-versions:
+        runs-on: ubuntu-latest
+        strategy:
+            fail-fast: false
+            matrix:
+                version: ['1.40', '1.48', '1.54', latest]
+        steps:
+            - uses: actions/checkout@v7
+            - uses: actions/setup-node@v7
+              with:
+                  node-version-file: .nvmrc
+            - run: node playwright-versions/check.ts "$VERSION"
+              env:
+                  VERSION: ${{ matrix.version }}
     # Draws the made-up sample reports the way analyse.yml does, so a pull request shows how a
     # report looks: the short version on this run's page, the full one as a web page.
     sample-report:

@@ -41,7 +41,8 @@ schema/
 - `skills/failure-analyser/scripts/report-data.ts`: checks the analyser's texts for the report, finds the quoted lines in git and writes `report.json`.
 - `skills/failure-analyser/scripts/report-page.ts`: draws `report.json` as a web page and as the text for the CI run page.
 - `skills/failure-analyser/scripts/report-site.ts`: draws the reports of several builds as a small website, with a list of them.
-- `*.test.ts`: unit tests for all of them, run with `npm test`.
+- `skills/failure-analyser/scripts/prepare.ts`: in CI, gets everything the analyser needs before it starts, with no AI. `github.ts` reads GitHub's API, `playwright-reports.ts` turns HTML and blob reports into the JSON report's shape, `evidence.ts` lays the files out, `mask.ts` hides secrets and `zip.ts` reads zip files.
+- `*.test.ts`: unit tests for all of them, run with `npm test`. `test-build.ts` makes up builds for them.
 
 The skill runs its scripts from the plugin, as `${CLAUDE_SKILL_DIR}/scripts/<name>.ts`. Claude Code fills in that path when a session loads the skill with the Skill tool. The agent's own text names the plugin root as `${CLAUDE_PLUGIN_ROOT}`, which Claude Code fills in, and tells the agent to use it wherever the skill's text still holds the placeholder, as it does when the agent reads `SKILL.md` with the Read tool or gets the skill preloaded. Neither variable is set in the shell. From the repo it analyses, the analyser takes only the config.
 
@@ -64,14 +65,53 @@ claude plugin install why-is-my-test-red@why-is-my-test-red
 
 ## Plugging a project in
 
-A project runs the analyser in its own CI through three pieces.
+The root `README.md` has the usual setup: one job in the workflow that runs the tests, and one secret. The job runs these steps:
 
-**The config**, `.github/why-is-my-test-red.yml` in the project's repo, as described under Inputs below.
+1. It checks that there is a key and that the build isn't from a fork.
+2. `prepare.ts` downloads the reports, earlier builds and code into the working folder, and hides secrets. Only this step gets the job's GitHub token. When there is nothing to explain, such as a build without a report, it writes the answer itself with a note that says what to do, and no AI runs.
+3. The agent explains the build, inside its limits.
+4. `check-answer.ts` checks the answer, and `report-page.ts` draws the report.
 
-**The evidence.** Each job of the suite uploads its reports, app logs and build record with the `upload-evidence` action, pinned to the same release as the workflow below, after the tests run and whether they passed or not:
+**What it needs from a build** is a Playwright report in any artifact: HTML, JSON or blob, under any name. When several hold the same tests, such as the parts of a split suite and the report merged from them, it reads each test once. Screenshots, page snapshots and traces come from the report. It skips videos.
+
+**Earlier builds** are the runs of the same workflow on the failing build's line of history, up to 30, newest first, until each failing test has one where it passed. Runs from forks don't count. A green build without a report counts as a pass when it had the test, because many projects upload a report only when tests fail; the answer says that this is weaker.
+
+**A pull request** is built merged into its target branch, so the code is read at that merge commit when GitHub still has it.
+
+The reusable workflow `analyse.yml` takes:
+
+- `run_id`: the failed run of the calling repo to explain; empty means the run the job is in.
+- `model`: the model passed to `claude --model`; empty means `sonnet`.
+- `base_url`: an Anthropic-compatible endpoint; empty means Anthropic's own.
+- `allow_fork_runs`, default `false`: also analyse a run whose head repo isn't the calling repo.
+- `agent_log`, default `false`: also upload the agent's log.
+- the secret `api_key`: the key for the endpoint. Give this or `oauth_token`.
+- the secret `oauth_token`: a Claude subscription token from `claude setup-token`, for Anthropic's own endpoint. When both are set, Claude Code uses the API key.
+
+Opus 5.5 needs Claude Code 2.1.280 or later; the workflow installs 2.1.341 (`agent-run/install.sh`).
+
+The workflow checks out this plugin at the commit the caller pinned, read from `job.workflow_repository` and `job.workflow_sha`, so a project runs the skill of its own release. The answer goes only to the run, unless the project publishes its reports as described below. The job summary holds the short version of the report and links to the full one, the artifact `why-is-my-test-red-<run_id>.html`, which opens in the browser. `answer.json`, `report.json` and `prepared.json` are in the artifact `analysis-<run_id>`. When the analyser wrote no report, the summary says so and gives what `answer.json` says of each group. An answer that breaks a rule of `check-answer.ts` fails the job, with the errors in the summary and in `answer-check.txt` in the artifact.
+
+**Limits on the agent.** `agent-run/run.sh` and `agent-run/settings.json` set them. Claude Code's sandbox runs every shell command of the agent, and no command can ask to leave it:
+
+- **Network:** commands reach no other machine. Only Claude Code itself talks to the Claude API.
+- **Files:** commands and the Write tool write only to the working folder. They can't change the plugin's scripts, which later steps run outside the sandbox.
+- **Credentials:** commands don't get the API key, the subscription token or a GitHub token.
+
+If the sandbox can't start, the agent doesn't either. The CI job `agent-limits` checks these limits on every pull request of this repo, with the real Claude Code and a made-up Claude API (`npm run test:limits`, on Linux).
+
+**Secrets** in reports, traces, app logs and job logs become `[masked-24-characters]`: the values of `Authorization` and cookie headers, tokens of known kinds, values under a name such as `password`, `token` or `api_key`, passwords in addresses, and what a test types into a password field. `mask.ts` goes by names and shapes, so it can miss one. Screenshots and the repo's own files stay as they are.
+
+### App logs, or an app in another repo
+
+A project adds two things to the job above to give the analyser its app's logs, or when the app isn't in the test repo.
+
+**A config**, `.github/why-is-my-test-red.yml` in the project's repo, as described under Inputs below.
+
+**The evidence.** Each job of the suite uploads its reports, app logs and build record with the `upload-evidence` action, pinned to the same release as the workflow, after the tests run and whether they passed or not:
 
 ```yaml
-- uses: s-petrov8/why-is-my-test-red/.github/actions/upload-evidence@v0.4.0
+- uses: s-petrov8/why-is-my-test-red/.github/actions/upload-evidence@v1
   if: ${{ !cancelled() }}
   with:
       app-repo: https://github.com/<owner>/<app repository>
@@ -81,9 +121,13 @@ A project runs the analyser in its own CI through three pieces.
 
 The action's own inputs, in `.github/actions/upload-evidence/action.yml`, name the report and log folders when they differ from Playwright's defaults. It needs Node 22.18 or later on the runner.
 
-When the suite is split over several jobs, each job writes its own JSON report and runs this step with its part's number, such as `run: ${{ matrix.shard }}`. The analyser reads all parts of the failing build and of each earlier one.
+When the suite is split over several jobs, each job writes its own JSON report and runs this step with its part's number, such as `run: ${{ matrix.shard }}`.
 
-**The listener**, a workflow in the project that calls the reusable workflow `.github/workflows/analyse.yml` when the suite fails. `workflows` holds the suite workflow's `name:`:
+The job's token reaches only the calling repo, so an app in another repo has to be public.
+
+### A listener instead of a job
+
+A workflow of its own can start the analysis when the suite's workflow fails, and explain an older run on request. `workflows` holds the suite workflow's `name:`:
 
 ```yaml
 name: Analyse failure
@@ -106,45 +150,16 @@ jobs:
         permissions:
             actions: read
             contents: read
-        uses: s-petrov8/why-is-my-test-red/.github/workflows/analyse.yml@v0.4.0
+        uses: s-petrov8/why-is-my-test-red/.github/workflows/analyse.yml@v1
         with:
             run_id: ${{ inputs.run_id || format('{0}', github.event.workflow_run.id) }}
-            model: ${{ vars.ANALYSER_MODEL }}
-            base_url: ${{ vars.ANALYSER_BASE_URL }}
         secrets:
             api_key: ${{ secrets.ANTHROPIC_API_KEY }}
 ```
 
-A listener can add a condition on a repository variable, such as `ANALYSE_ON_FAILURE` set to `false`, to stop the automatic run.
+A `workflow_run` listener gets the base repo's secrets even when the run it follows came from a stranger's pull request. So the workflow first reads the run's head repo, and when it isn't the calling repo it skips the analysis with a notice in the summary, unless the caller sets `allow_fork_runs: true`.
 
-The reusable workflow takes:
-
-- `run_id`, required: the failed run of the calling repo to explain.
-- `model`: the model passed to `claude --model`; empty means `sonnet`.
-- `base_url`: an Anthropic-compatible endpoint; empty means Anthropic's own.
-- `allow_fork_runs`, default `false`: also analyse a run whose head repo isn't the calling repo.
-- the secret `api_key`: the key for the endpoint. Give this or `oauth_token`.
-- the secret `oauth_token`: a Claude subscription token from `claude setup-token`, for Anthropic's own endpoint. When both are set, Claude Code uses the API key.
-
-Opus 5.5 needs Claude Code 2.1.280 or later; the workflow installs 2.1.341 (`agent-run/install.sh`).
-
-The project sets the secret `ANTHROPIC_API_KEY` and, optionally, the variables `ANALYSER_MODEL` and `ANALYSER_BASE_URL`.
-
-The workflow analyses a run of the calling repo, through `gh` with the job's own token, so the listener's job grants `actions: read` and `contents: read`. It checks out this plugin at the commit the caller pinned, read from `job.workflow_repository` and `job.workflow_sha`, so a project on `v0.4.0` runs `v0.4.0`'s skill. The answer goes only to the run, unless the project publishes its reports as described below. The job summary holds the short version of the report, described below, and links to the full one, the artifact `why-is-my-test-red-<run_id>.html`, which opens in the browser. `answer.json`, `report.json` and the agent log are in the artifact `analysis-<run_id>`. When the analyser wrote no report, the summary says so and gives what `answer.json` says of each group. The workflow runs `check-answer.ts` on the answer, with the failing build's reports when they exist. An answer that breaks a rule fails the job, with the errors in the summary and in `answer-check.txt` in the artifact.
-
-The agent runs inside limits, which `agent-run/run.sh` and `agent-run/settings.json` set. Claude Code's sandbox runs every shell command of the agent, and no command can ask to leave it:
-
-- **Network:** commands reach only GitHub's hosts and the blob storage its artifacts and logs come from. Any other host is refused.
-- **Files:** commands and the Write tool write only to the working folder. They can't change the plugin's scripts, which later steps run outside the sandbox.
-- **Credentials:** commands don't get the API key or the subscription token. `GH_TOKEN` stays, for `gh` and `git`; it can only read.
-
-If the sandbox can't start, the agent doesn't either. The CI job `agent-limits` checks these limits on every pull request of this repo, with the real Claude Code and a made-up Claude API (`npm run test:limits`, on Linux). Two openings remain: GitHub is itself a place a command could send data to, and the sandbox goes by the host's name, so it is not a firewall.
-
-The analyser reads every repo through the job's token, which reaches only the calling repo. So a private app repo is supported only when it is the calling repo itself; a private app repo elsewhere can't be cloned yet. A public app repo needs no token.
-
-A `workflow_run` listener gets the base repo's secrets even when the run it follows came from a stranger's pull request, and the analyser reads that run's code and evidence with the API key in reach. So the workflow first reads the run's head repo, and when it isn't the calling repo it skips the analysis with a notice in the summary, unless the caller sets `allow_fork_runs: true`.
-
-**Public reports.** GitHub shows a run's summary and files only to people who are signed in. A project that wants everyone to be able to read its reports can put them on its GitHub Pages site. Set Source to GitHub Actions in the repo's settings under Pages, and give the listener a second job:
+**Public reports.** GitHub shows a run's summary and files only to people who are signed in. A project that wants everyone to be able to read its reports can put them on its GitHub Pages site. Set Source to GitHub Actions in the repo's settings under Pages, and give the listener above a second job:
 
 ```yaml
 publish:
@@ -153,7 +168,7 @@ publish:
         actions: read
         pages: write
         id-token: write
-    uses: s-petrov8/why-is-my-test-red/.github/workflows/publish.yml@v0.4.0
+    uses: s-petrov8/why-is-my-test-red/.github/workflows/publish.yml@v1
 ```
 
 The site, `https://<owner>.github.io/<repo>/`, lists the failed builds and has a page for each report. The job links to the new page in its summary and in the run's graph.
@@ -168,7 +183,7 @@ The workflow `publish.yml` runs no AI. It takes the artifacts only from the list
 
 The analyser gets two things: the failing build's run id and the test repo, the `owner/repo` the run belongs to.
 
-The test repo's `.github/why-is-my-test-red.yml` tells the analyser where things are:
+The test repo's `.github/why-is-my-test-red.yml` tells the analyser where things are. In CI it is optional: without it, `prepare.ts` takes the workflow from the run and the test code from the spec files' folder, and there are no app logs.
 
 - `test_workflow`: the workflow file whose runs are the builds, such as `orangehrm-suite.yml`.
 - `artifact_prefix`: each run's artifact is this prefix and the run number, `evidence-run-N`.
@@ -177,9 +192,9 @@ The test repo's `.github/why-is-my-test-red.yml` tells the analyser where things
 
 The analyser reads the config at the failing build's test commit, so an old build is read with the config it had. A test commit older than the file is read with the config on the default branch.
 
-It reads the app repo URL and the app commit from the failing build's `why-is-my-test-red-build.json`. For each failing test it finds the last earlier build on the failing build's line of history where that test passed, by walking up to 30 earlier runs of the workflow, newest first, and compares the code of the two builds. Different tests can have different last passing builds.
+It reads the app repo URL and the app commit from the failing build's `why-is-my-test-red-build.json`; without that file, in CI, the app is in the test repo. For each failing test it finds the last earlier build on the failing build's line of history where that test passed, by walking up to 30 earlier runs of the workflow, newest first, and compares the code of the two builds. Different tests can have different last passing builds.
 
-Each build uploads one artifact per run, `evidence-run-N`, through `.github/actions/upload-evidence`, with:
+With a config, each build uploads one artifact per run, `evidence-run-N`, through `.github/actions/upload-evidence`, with:
 
 - `json-report/results.json`: the Playwright JSON report.
 - `playwright-report/`: the HTML report, with traces.
@@ -302,6 +317,7 @@ People read a report, drawn from `answer.json`, facts from git and the builds, a
 - what fails and since which build, the verdict and how sure the analyser is;
 - a timeline: a green dot for the last passed build, a diamond for the commit, and a red dot for each build that failed for the cause since, up to the failing one. A red ring is a build that failed for another reason, a grey ring one with no result for these tests. Dots and diamond link to their builds and commit. Only builds on the failing build's line of history are on it;
 - the cause in one or two sentences;
+- in which browsers the tests fail and pass, when the build ran several Playwright projects;
 - the exact line of the commit that broke the tests, linked to its place on the commit's page;
 - what the tests expected and what they got;
 - for an undetermined group, what is missing;

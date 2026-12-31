@@ -15,6 +15,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
+    browsersNote,
     changedLines,
     findLines,
     promptText,
@@ -68,6 +69,25 @@ function answerOf(...groups: AnswerGroup[]): Answer {
 function textOf(...groups: TextGroup[]): ReportText {
     return { note: null, groups };
 }
+
+void describe('browsersNote', () => {
+    void it('says where the tests of a group fail and pass', () => {
+        const webkit = { fails: ['webkit'], passes: ['chromium', 'firefox'] };
+        const both = { fails: ['webkit', 'firefox'], passes: ['chromium'] };
+        assert.equal(
+            browsersNote([webkit]),
+            'Fails in webkit, passes in chromium and firefox.'
+        );
+        assert.equal(
+            browsersNote([webkit, both]),
+            'Fails in webkit and firefox, passes in chromium.'
+        );
+        assert.equal(
+            browsersNote([{ fails: ['webkit'], passes: [] }]),
+            'Fails in webkit.'
+        );
+    });
+});
 
 void describe('textErrors', () => {
     void it('accepts texts that fit the answer', () => {

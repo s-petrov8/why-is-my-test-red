@@ -17,7 +17,14 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { answerErrors } from './check-answer.ts';
 import { ID_SEPARATOR } from './failing-tests.ts';
-import { buildArtifacts, historyOutcomes, REPORT } from './history-outcomes.ts';
+import {
+    buildArtifacts,
+    failingProjects,
+    historyOutcomes,
+    REPORT,
+    reportTests,
+    type Projects,
+} from './history-outcomes.ts';
 import { compileSchema } from './json-schema.ts';
 import {
     headline,
@@ -340,6 +347,26 @@ export function promptText(
     ].join('\n\n');
 }
 
+function listed(names: string[]): string {
+    return names.length < 2
+        ? names.join()
+        : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
+}
+
+/**
+ * Says in which browsers, or other Playwright projects, a group's tests fail.
+ * @param tests - the projects of each of the group's tests
+ * @returns one sentence
+ */
+export function browsersNote(tests: Projects[]): string {
+    const fails = [...new Set(tests.flatMap((test) => test.fails))];
+    const passes = [...new Set(tests.flatMap((test) => test.passes))].filter(
+        (name) => !fails.includes(name)
+    );
+    const rest = passes.length > 0 ? `, passes in ${listed(passes)}` : '';
+    return `Fails in ${listed(fails)}${rest}.`;
+}
+
 function git(clone: string, args: string[]): string {
     const run = spawnSync(
         'git',
@@ -609,6 +636,17 @@ class Folder {
         };
     }
 
+    /** Says where a group's tests fail; null when the build has one project. */
+    browsers(group: AnswerGroup): string | null {
+        const names = this.reports.flatMap((report) =>
+            reportTests(report).entries.map(({ test }) => test.projectName)
+        );
+        if (new Set(names).size < 2) return null;
+        const projects = failingProjects(this.reports);
+        const tests = group.tests.flatMap((id) => projects.get(id) ?? []);
+        return tests.length > 0 ? browsersNote(tests) : null;
+    }
+
     /** Lists the repo paths of a group's spec files. */
     specs(group: AnswerGroup): string[] {
         const testRoot = this.text('test-root.txt').trim();
@@ -643,6 +681,7 @@ export function buildReport(
         const group: ReportGroup = {
             ...words,
             tests: answered.tests,
+            browsers: folder.browsers(answered),
             verdict: answered.verdict,
             confidence: answered.confidence,
             flake: answered.flake,
