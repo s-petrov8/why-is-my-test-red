@@ -21,6 +21,17 @@ jobs:
             - run: npm test
             - run: npm run typecheck
             - run: npm run format:check
+    # Starts the real Claude Code with the limits analyse.yml gives it, against a made-up Claude
+    # API, and checks that commands can't reach another host or write outside the working folder.
+    agent-limits:
+        runs-on: ubuntu-24.04
+        steps:
+            - uses: actions/checkout@v7
+            - uses: actions/setup-node@v7
+              with:
+                  node-version-file: .nvmrc
+            - run: ./agent-run/install.sh
+            - run: npm run test:limits
     # Draws the made-up sample reports the way analyse.yml does, so a pull request shows how a
     # report looks: the short version on this run's page, the full one as a web page.
     sample-report:

@@ -9,5 +9,5 @@
         "allowImportingTsExtensions": true,
         "types": ["node"]
     },
-    "include": ["skills/failure-analyser/scripts/*.ts"]
+    "include": ["skills/failure-analyser/scripts/*.ts", "agent-run/*.ts"]
 }
