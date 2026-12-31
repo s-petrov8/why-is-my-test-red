@@ -84,7 +84,7 @@ Steps 7 to 10 are the same, with these files.
 - `[masked-24-characters]` stands for a secret of that length, such as a token, a cookie or a password. It is never the cause by itself. An empty value isn't masked.
 - `job-logs/` holds the logs of the failed jobs, for what happened outside the tests.
 
-**Several browsers.** With more than one Playwright project, usually one per browser, `failing-tests.txt` says where each test fails and where it passes. A test that fails in one browser and passes in another on the same code isn't flaky: look for code that behaves differently there, such as an API or a style that browser lacks. It is flaky only when it both passes and fails in the same browser. Tests that fail in different browsers for one cause are one group. Name the browser in `cause` when it isn't all of them.
+**Several browsers.** With more than one Playwright project, usually one per browser, `failing-tests.txt` says where each test fails and where it passes. A test that fails in one browser and passes in another may have a cause in that browser, or may be flaky; the difference alone shows neither. Look for changed code that behaves differently there, such as an API or a style that browser lacks, and at the test's retries and earlier builds in the same browser. Set `flake: true` when it both passed and failed in the same browser on the same code. When neither a cause nor such a pass turns up, say in the explanation that it may be flaky and what is missing, and lower the confidence. Tests that fail in different browsers for one cause are one group. Name the browser in `cause` when it isn't all of them.
 
 ### 1. Download the failing build
 
