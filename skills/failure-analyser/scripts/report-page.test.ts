@@ -602,6 +602,8 @@ void describe('summaryText', () => {
                 '',
                 escapeMarkdown(cart.cause),
                 '',
+                escapeMarkdown(cart.browsers ?? ''),
+                '',
                 `[\`src/cart/total.ts\`, line 48](${commit}#diff-${anchor}R48)`,
                 '',
                 '```',

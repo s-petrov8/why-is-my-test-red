@@ -21,6 +21,7 @@
                 "tests/cart.spec.ts > cart > should keep the total after a reload",
                 "tests/checkout.spec.ts > checkout > should show the cart total on the last page"
             ],
+            "browsers": "Fails in webkit, passes in chromium and firefox.",
             "verdict": "code change",
             "confidence": 0.92,
             "flake": false,

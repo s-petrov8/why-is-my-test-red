@@ -25,7 +25,10 @@ export interface ReportError {
 
 export interface ReportAttachment {
     name?: string;
+    contentType?: string;
     path?: string;
+    /** What it holds, as base64, for one without a file. */
+    body?: string;
 }
 
 export interface ReportResult {
@@ -222,9 +225,50 @@ export function buildArtifacts(folder: string): string[] {
         .sort();
 }
 
+/** The projects, usually browsers, a test failed and passed in. */
+export interface Projects {
+    fails: string[];
+    passes: string[];
+}
+
+/**
+ * Lists in which of a build's projects each failing test failed and passed. A
+ * test that passed in one report and failed in another of the same project
+ * counts as failed in it.
+ * @param reports - the build's parsed reports, one per run
+ * @returns the projects by test id, in report order
+ */
+export function failingProjects(reports: unknown[]): Map<string, Projects> {
+    const read = reports.map((report) => reportTests(report));
+    const found = new Map<string, Projects>();
+    for (const { failingIds } of read) {
+        for (const id of failingIds) found.set(id, { fails: [], passes: [] });
+    }
+    const entries = read.flatMap((report) => report.entries);
+    const add = (list: string[], name: string): void => {
+        if (!list.includes(name)) list.push(name);
+    };
+    for (const { id, test } of entries) {
+        const projects = found.get(id);
+        if (projects && isFailing(test)) {
+            add(projects.fails, test.projectName ?? '');
+        }
+    }
+    for (const { id, test } of entries) {
+        const projects = found.get(id);
+        const name = test.projectName ?? '';
+        const passed = test.status === 'expected' || test.status === 'flaky';
+        if (projects && passed && !projects.fails.includes(name)) {
+            add(projects.passes, name);
+        }
+    }
+    return found;
+}
+
 /**
  * Finds the outcome in an earlier build of every test failing in any of the
- * failing reports.
+ * failing reports. A test that runs in several projects is looked up only in
+ * those it fails in now, as long as the earlier build has one of them.
  * @param failingReports - the failing build's parsed reports, one per run
  * @param history - the earlier build's parsed reports, one per run
  * @returns `[id, outcome]` pairs, each failing id once, in report order
@@ -233,10 +277,6 @@ export function historyOutcomes(
     failingReports: unknown[],
     history: unknown[]
 ): [string, string][] {
-    const ids = new Set<string>();
-    for (const report of failingReports) {
-        for (const id of failingTestIds(parseReport(report))) ids.add(id);
-    }
     const reports = history.map((report) => {
         const byId = new Map<string, ReportTest[]>();
         for (const { id, test } of reportTests(report).entries) {
@@ -244,10 +284,14 @@ export function historyOutcomes(
         }
         return byId;
     });
-    return [...ids].map((id) => [
-        id,
-        buildOutcome(reports.map((byId) => outcome(byId.get(id) ?? []))),
-    ]);
+    return [...failingProjects(failingReports)].map(([id, { fails }]) => {
+        const tests = reports.map((byId) => byId.get(id) ?? []);
+        const same = tests.map((list) =>
+            list.filter(({ projectName = '' }) => fails.includes(projectName))
+        );
+        const known = same.some((list) => list.length > 0) ? same : tests;
+        return [id, buildOutcome(known.map(outcome))];
+    });
 }
 
 function toPosix(p: string): string {

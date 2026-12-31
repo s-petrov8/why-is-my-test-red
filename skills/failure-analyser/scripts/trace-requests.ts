@@ -34,6 +34,12 @@ export interface TraceRequest {
     monotonic: number;
 }
 
+/** Where a trace keeps a body: a name, or in newer versions a path. */
+interface Stored {
+    _sha1?: string;
+    _file?: string;
+}
+
 interface Snapshot {
     startedDateTime?: string;
     time?: number;
@@ -41,12 +47,12 @@ interface Snapshot {
     request?: {
         method?: string;
         url?: string;
-        postData?: { text?: string; _sha1?: string };
+        postData?: { text?: string } & Stored;
     };
     response?: {
         status?: number;
         _failureText?: string;
-        content?: { _sha1?: string };
+        content?: Stored;
     };
 }
 
@@ -78,13 +84,19 @@ export function parseNetwork(text: string, context: string): TraceRequest[] {
             status: snapshot.response?.status ?? -1,
             failure: snapshot.response?._failureText,
             duration: snapshot.time ?? -1,
-            responseFile: resourceName(snapshot.response?.content?._sha1),
+            responseFile: storedName(snapshot.response?.content),
             requestText: postData?.text || undefined,
-            requestFile: resourceName(postData?._sha1),
+            requestFile: storedName(postData),
             monotonic: snapshot._monotonicTime ?? 0,
         });
     }
     return requests;
+}
+
+function storedName(stored: Stored | undefined): string | undefined {
+    return resourceName(
+        stored?._sha1 ?? stored?._file?.replace(/^resources\//, '')
+    );
 }
 
 /**

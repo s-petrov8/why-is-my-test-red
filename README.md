@@ -4,45 +4,92 @@ A Claude Code plugin that explains why a CI build's Playwright tests failed. It 
 
 For each cause you get a card with a timeline of the builds, the commit and its exact line that broke the tests, what the tests expected and got, and a button that copies a prompt for the fix. With several causes, an overview at the top shows what broke when.
 
-`analyser/README.md` describes the analyser, its config, the evidence a build uploads, the answer format and how it is evaluated. An example project that uses it, a Playwright suite against OrangeHRM, lives in [s-petrov8/orangehrm](https://github.com/s-petrov8/orangehrm) under `e2e/`.
+## Add it to your project
 
-## What's here
+You need Playwright tests that run in GitHub Actions, in the same repo as the app they test, and an [Anthropic API key](https://platform.claude.com/settings/keys).
 
-- `.claude-plugin/`: the plugin manifest and a one-plugin marketplace.
-- `agents/failure-analyser.md`: the agent that runs the skill.
-- `skills/failure-analyser/`: the analyser's method, `SKILL.md`, and the scripts it runs, with their unit tests.
-- `schema/answer.schema.json`: the contract for the `answer.json` the analyser writes.
-- `schema/report-text.schema.json` and `schema/report.schema.json`: the contracts for the report's texts and for everything it shows.
-- `agent-run/`: runs the agent in CI inside its limits on network, files and credentials, with a test of them.
-- `.github/workflows/analyse.yml`: a reusable workflow that runs the analyser on a failed build of the calling repo.
-- `.github/workflows/publish.yml`: a reusable workflow that puts the reports on the calling repo's GitHub Pages site, for people without a GitHub account.
-- `.github/actions/upload-evidence/`: the action a project's builds use to upload the evidence the analyser reads.
-- `.github/workflows/ci.yml`: runs the script tests, the type check, the format check and the test of the agent's limits, lints the workflows, and draws two sample reports.
+1. Add the key to your repo as a secret named `ANTHROPIC_API_KEY`, under Settings, Secrets and variables, Actions.
+2. Add this job to the workflow that runs your tests. `needs` names your test job:
 
-## Use it
-
-Run it from an empty working folder, with `--plugin-dir` set to a checkout of this repo:
-
-```bash
-claude -p --plugin-dir <checkout> --agent why-is-my-test-red:failure-analyser --model sonnet --effort medium --tools Bash,Read,Write --strict-mcp-config --permission-mode bypassPermissions "Explain why CI run <run id> of <owner/repo> failed. Your working folder is <empty folder>."
+```yaml
+why-is-my-test-red:
+    needs: test
+    if: failure()
+    permissions:
+        actions: read
+        contents: read
+    uses: s-petrov8/why-is-my-test-red/.github/workflows/analyse.yml@v1
+    secrets:
+        api_key: ${{ secrets.ANTHROPIC_API_KEY }}
 ```
 
-In CI, a project calls `.github/workflows/analyse.yml` from a listener workflow, pinned to a release. `analyser/README.md` has the setup, and how to make the reports public.
+When a build fails, its page on GitHub then shows why, with a link to the full report.
+
+Your test job has to upload its report, also when tests fail. Playwright's own GitHub workflow already does. If yours doesn't, add this as its last step:
+
+```yaml
+- uses: actions/upload-artifact@v7
+  if: ${{ !cancelled() }}
+  with:
+      name: playwright-report
+      path: playwright-report/
+```
+
+An HTML, JSON or blob report all work, and so do a suite split over several jobs, several browsers and pull requests. With `trace: 'on-first-retry'` and `retries`, Playwright's defaults for CI, the analyser also sees the requests your app made.
+
+It can say since when a test fails only if earlier builds left a report too, or were green. The first analysis in a new repo has little to compare with.
+
+## What it reads, and where it goes
+
+| What                                                                                | Why                                    | Where it goes                                         |
+| ----------------------------------------------------------------------------------- | -------------------------------------- | ----------------------------------------------------- |
+| The failed build's test report, screenshots, traces and the logs of its failed jobs | To see what failed                     | The parts the AI opens go to Anthropic                |
+| Reports of up to 30 earlier builds of the same workflow                             | To find when each test last passed     | The same                                              |
+| Your repo's code and commits, up to the one that was built                          | To find the change that broke the test | The same                                              |
+| The API key                                                                         | To ask Claude                          | Only to Anthropic. The AI's own commands don't get it |
+
+- **It only reads.** It never reruns tests, starts builds, comments or changes code. The job's token can only read.
+- **The AI has no network.** A script downloads everything first. The AI's commands then run in a sandbox that reaches no other machine and writes to one folder.
+- **Secrets are hidden first.** Sign-in headers, cookies, known kinds of tokens and values named like a password are replaced in reports, traces and logs. This goes by names and shapes, so it can miss one, and it doesn't cover screenshots or your code. Don't test with real passwords.
+- **The answer stays in your repo:** on the build's page and in two files on it, which GitHub keeps for up to 90 days. Whoever can see your builds can read them. In a public repo, that is everyone with a GitHub account.
+- **Pull requests from forks aren't analysed.** GitHub gives them no key.
+
+Anthropic's terms for the API say how long it keeps what it gets.
+
+## Settings
+
+All are optional, as `with:` on the job:
+
+- `model`: `sonnet` by default. `opus` costs more.
+- `run_id`: another failed run to explain, instead of the one the job is in.
+- `agent_log`: `true` also uploads the AI's whole log, to find out why an answer is wrong.
+
+`analyser/README.md` has the rest: how to use a Claude subscription, add your app's logs, analyse from a separate workflow, and put the reports on a website.
 
 ## Known limits
 
-These cases are not tested, or hardly. Double-check the answer when one of them applies:
+These cases don't work yet:
+
+- **App and tests in two repos**, unless the project has a config and uploads its evidence with this repo's action.
+- **Your own runners, GitHub Enterprise Server and other CI systems.** Only GitHub's own Ubuntu runners are tested.
+
+These are not tested, or hardly. Double-check the answer when one of them applies:
 
 - **A lucky failure:** a test that failed by chance in an earlier build, before a commit really broke it. The analyser may name the wrong first failing build.
-- **An old cause:** a cause more than three builds back, a last pass near the limit of 30 builds, or earlier builds whose CI files are deleted.
+- **An old cause:** a cause more than three builds back, a last pass near the limit of 30 builds, or earlier builds whose files are deleted.
 - **Many commits:** more than 32 commits since the last pass. One build with 42 was explained correctly; hundreds were never tried. A group that names one of more than 32 commits has a confidence of at most 0.85 and says why.
-- **Sonnet:** the default model, in CI on the current rules and on causes several builds back. The builds checked in CI with the current rules ran on Opus 5.5, which the `model` input selects.
 - **A crashed build:** the tests that ran are counted for any kind of stop, but the only stopped build explained from start to finish hit a time limit.
-
-These setups go wrong today:
-
-- **Several browsers in one build:** a test's id doesn't hold its browser, so the answer can't say in which one it failed.
 - **App logs with a time it can't read:** no log line is then matched to a test. `docker compose logs --timestamps` adds a time it can.
+
+## What's in this repo
+
+- `.claude-plugin/`, `agents/`, `skills/failure-analyser/`: the Claude Code plugin, with the analyser's method, `SKILL.md`, and its scripts.
+- `agent-run/`: runs the AI inside its limits on network, files and credentials, with a test of them.
+- `schema/`: the contracts for the answer and the report.
+- `.github/workflows/analyse.yml` and `publish.yml`: the reusable workflows. `.github/actions/upload-evidence/`: the action for app logs and an app in another repo.
+- `playwright-versions/`: checks that the reports of several Playwright versions can be read.
+
+`analyser/README.md` describes how it all works. An example project with app logs, a Playwright suite against OrangeHRM, lives in [s-petrov8/orangehrm](https://github.com/s-petrov8/orangehrm) under `e2e/`.
 
 ## Develop
 
@@ -53,6 +100,12 @@ npm ci
 npm test
 npm run typecheck
 npm run format:check
+```
+
+To run the analyser on your own machine, start it in an empty folder, with `--plugin-dir` set to a checkout of this repo. It then downloads what it needs itself, with your `gh` sign-in:
+
+```bash
+claude -p --plugin-dir <checkout> --agent why-is-my-test-red:failure-analyser --model sonnet --effort medium --tools Bash,Read,Write --strict-mcp-config --permission-mode bypassPermissions "Explain why CI run <run id> of <owner/repo> failed. Your working folder is <empty folder>."
 ```
 
 ## License
