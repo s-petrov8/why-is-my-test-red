@@ -34,7 +34,7 @@ schema/
 - `skills/failure-analyser/scripts/source-lines.ts`: prints each failing test's error and the test code around each stack frame.
 - `skills/failure-analyser/scripts/log-windows.ts`: lays out one run's app logs against its tests: the timeline with stretches of failures, restart and shutdown lines, and each failing test's log window.
 - `skills/failure-analyser/scripts/trace-requests.ts`: lists a Playwright trace's requests from every context in time order.
-- `skills/failure-analyser/scripts/history-outcomes.ts`: prints each failing test's outcome in an earlier run's report.
+- `skills/failure-analyser/scripts/history-outcomes.ts`: prints each failing test's outcome in an earlier build, looking in all of its reports.
 - `skills/failure-analyser/scripts/test-root.ts`: prints the Playwright config's folder in the test repo, the prefix that turns a test id's spec path into a repo path.
 - `skills/failure-analyser/scripts/config.ts`: prints a project's analyser config, `.github/why-is-my-test-red.yml`, as JSON.
 - `skills/failure-analyser/scripts/check-answer.ts`: checks an `answer.json` against the answer schema, `schema/answer.schema.json`, with the small validator in `json-schema.ts` beside it; given the failing build's reports, also that every failing test is in exactly one group and that the runs that stopped early are named.
@@ -80,6 +80,8 @@ A project runs the analyser in its own CI through three pieces.
 ```
 
 The action's own inputs, in `.github/actions/upload-evidence/action.yml`, name the report and log folders when they differ from Playwright's defaults. It needs Node 22.18 or later on the runner.
+
+When the suite is split over several jobs, each job writes its own JSON report and runs this step with its part's number, such as `run: ${{ matrix.shard }}`. The analyser reads all parts of the failing build and of each earlier one.
 
 **The listener**, a workflow in the project that calls the reusable workflow `.github/workflows/analyse.yml` when the suite fails. `workflows` holds the suite workflow's `name:`:
 

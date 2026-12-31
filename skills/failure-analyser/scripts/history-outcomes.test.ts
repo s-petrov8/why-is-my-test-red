@@ -1,12 +1,19 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+    mkdirSync,
+    mkdtempSync,
+    readFileSync,
+    rmSync,
+    writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { failingTestIds, parseReport } from './failing-tests.ts';
 import {
+    buildOutcome,
     firstErrorLine,
     historyOutcomes,
     outcome,
@@ -59,7 +66,7 @@ void describe('reportTests', () => {
 void describe('historyOutcomes', () => {
     void it('matches ids across reports whose checkout folders differ', () => {
         assert.deepEqual(
-            historyOutcomes([load(failingFile)], load(historyFile)),
+            historyOutcomes([load(failingFile)], [load(historyFile)]),
             [
                 [INVALID, 'passed'],
                 [
@@ -89,7 +96,7 @@ void describe('historyOutcomes', () => {
         }
         const ids = historyOutcomes(
             [load(failingFile), second],
-            load(historyFile)
+            [load(historyFile)]
         ).map(([id]) => id);
         assert.deepEqual(ids, [INVALID, ELIGIBLE, OVERLAP, BY_NAME, DURATION]);
     });
@@ -151,6 +158,120 @@ void describe('firstErrorLine', () => {
             'from errors'
         );
         assert.equal(firstErrorLine({ status: 'timedOut' }), 'timedOut');
+    });
+});
+
+void describe('buildOutcome', () => {
+    void it('finds the test in whichever part holds it', () => {
+        assert.equal(buildOutcome(['absent', 'absent', 'passed']), 'passed');
+        assert.equal(buildOutcome(['absent', 'failed: x']), 'failed: x');
+        assert.equal(buildOutcome(['skipped', 'absent']), 'skipped');
+    });
+
+    void it('says absent only when no part holds the test', () => {
+        assert.equal(buildOutcome(['absent', 'absent']), 'absent');
+        assert.equal(buildOutcome([]), 'absent');
+    });
+
+    void it('calls a test flaky that failed in one run and passed in another', () => {
+        assert.equal(buildOutcome(['passed', 'failed: x']), 'flaky');
+        assert.equal(buildOutcome(['failed: x', 'flaky']), 'flaky');
+        assert.equal(buildOutcome(['failed: x', 'failed: y']), 'failed: x');
+    });
+});
+
+/** Writes a small report whose tests have these statuses. */
+function part(tests: Record<string, 'passed' | 'failed'>): string {
+    return JSON.stringify({
+        config: { rootDir: '/ci/tests', configFile: '/ci/config.ts' },
+        suites: [
+            {
+                title: 'a.spec.ts',
+                file: 'a.spec.ts',
+                specs: Object.entries(tests).map(([title, status]) => ({
+                    title,
+                    file: 'a.spec.ts',
+                    tests: [
+                        {
+                            status:
+                                status === 'passed' ? 'expected' : 'unexpected',
+                            results: [{ status }],
+                        },
+                    ],
+                })),
+            },
+        ],
+        errors: [],
+    });
+}
+
+void describe('history-outcomes command on a split suite', () => {
+    /** Runs the script on parts of a failing and an earlier build. */
+    function compare(
+        failing: string[],
+        history: (string | null)[]
+    ): { status: number | null; stdout: string; stderr: string } {
+        const dir = mkdtempSync(path.join(tmpdir(), 'split-suite-'));
+        const save = (build: string, parts: (string | null)[]): string[] =>
+            parts.map((report, i) => {
+                const folder = path.join(dir, build, `evidence-run-${i + 1}`);
+                const file = path.join(folder, 'json-report', 'results.json');
+                mkdirSync(path.dirname(file), { recursive: true });
+                if (report !== null) writeFileSync(file, report);
+                return file;
+            });
+        const files = save('failing', failing);
+        save('history', history);
+        const { status, stdout, stderr } = spawnSync(
+            process.execPath,
+            [script, ...files, path.join(dir, 'history')],
+            { encoding: 'utf8' }
+        );
+        rmSync(dir, { recursive: true, force: true });
+        return { status, stdout, stderr };
+    }
+
+    const failing = [part({ one: 'passed' }), part({ two: 'failed' })];
+
+    void it('finds a test that moved to another part', () => {
+        const { status, stdout, stderr } = compare(failing, [
+            part({ one: 'passed', two: 'passed' }),
+            part({ three: 'passed' }),
+        ]);
+        assert.equal(status, 0, stderr);
+        assert.equal(stdout, 'tests/a.spec.ts > two\tpassed\n');
+        assert.equal(stderr, '');
+    });
+
+    void it('keeps a new test absent once every part is read', () => {
+        const { stdout, stderr } = compare(failing, [
+            part({ one: 'passed' }),
+            part({ three: 'passed' }),
+        ]);
+        assert.equal(stdout, 'tests/a.spec.ts > two\tabsent\n');
+        assert.equal(stderr, '');
+    });
+
+    void it('warns when a part has no report or was not downloaded', () => {
+        const only = part({ one: 'passed' });
+        for (const history of [[only, null], [only]]) {
+            const { status, stdout, stderr } = compare(failing, history);
+            assert.equal(status, 0);
+            assert.equal(stdout, 'tests/a.spec.ts > two\tabsent\n');
+            assert.match(stderr, /has 1 report\(s\) where 2 were expected/);
+        }
+    });
+
+    void it('does not expect as many repeats of a whole suite', () => {
+        const repeat = part({ two: 'failed' });
+        const { stderr } = compare([repeat, repeat], [part({})]);
+        assert.equal(stderr, '');
+    });
+
+    void it('exits 2 when the build has no report at all', () => {
+        const { status, stderr } = compare(failing, [null, null]);
+        assert.equal(status, 2);
+        assert.match(stderr, /holds no json-report/);
     });
 });
 

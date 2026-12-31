@@ -3,14 +3,16 @@
  * in the failing build, one line per test: the test id, a tab, then
  * `passed`, `failed: <first error line>`, `flaky`, `skipped`, `interrupted`
  * (the run stopped during the test, so it says nothing about it) or `absent`
- * (not in the report). Ids follow failing-tests.ts, so a test has the same id
- * in both reports even when their checkout folders differ. Several failing
- * reports, one per run of the failing build, give one line per distinct id.
+ * (in none of the build's reports). Ids follow failing-tests.ts, so a test has
+ * the same id in both builds even when their checkout folders differ. Several
+ * failing reports, one per run of the failing build, give one line per distinct
+ * id. An earlier build's folder may hold several reports too, such as one for
+ * each part of a split suite: a test is looked up in all of them.
  *
  * Usage: node skills/failure-analyser/scripts/history-outcomes.ts \
- *     <failing results.json>... <history results.json>
+ *     <failing results.json>... <history build's folder or results.json>
  */
-import { readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { failingTestIds, parseReport, testId } from './failing-tests.ts';
@@ -172,25 +174,80 @@ export function outcome(tests: ReportTest[]): string {
 }
 
 /**
- * Finds the outcome in a history report of every test failing in any of the
+ * Sums up a test's outcomes in the reports of one build. A test that failed in
+ * one and passed in another is flaky; otherwise a failure wins, then flaky,
+ * passed, interrupted and skipped. A report without the test says nothing.
+ * @param outcomes - what `outcome` says of the test in each report
+ */
+export function buildOutcome(outcomes: string[]): string {
+    const failed = outcomes.find((text) => text.startsWith('failed: '));
+    if (failed && !outcomes.includes('passed')) {
+        return outcomes.includes('flaky') ? 'flaky' : failed;
+    }
+    if (failed) return 'flaky';
+    const order = ['flaky', 'passed', 'interrupted', 'skipped'];
+    return (
+        order.find((word) => outcomes.includes(word)) ??
+        outcomes.find((text) => text !== 'absent') ??
+        'absent'
+    );
+}
+
+/**
+ * Tells whether a build's reports are parts of a split suite: repeats of one
+ * suite all hold the same tests, and parts don't.
+ */
+export function isSplit(reports: unknown[]): boolean {
+    const suites = reports.map((report) =>
+        [...new Set(reportTests(report).entries.map(({ id }) => id))]
+            .sort()
+            .join('\n')
+    );
+    return new Set(suites).size > 1;
+}
+
+/** Where a run's Playwright report is in its artifact. */
+export const REPORT = path.join('json-report', 'results.json');
+
+/**
+ * Lists the artifacts in an earlier build's folder: its subfolders, or the
+ * folder itself when one artifact was unpacked straight into it.
+ */
+export function buildArtifacts(folder: string): string[] {
+    if (!existsSync(folder)) return [];
+    if (existsSync(path.join(folder, REPORT))) return [folder];
+    return readdirSync(folder, { withFileTypes: true })
+        .filter((entry) => entry.isDirectory())
+        .map((entry) => path.join(folder, entry.name))
+        .sort();
+}
+
+/**
+ * Finds the outcome in an earlier build of every test failing in any of the
  * failing reports.
  * @param failingReports - the failing build's parsed reports, one per run
- * @param history - an earlier build's parsed report
+ * @param history - the earlier build's parsed reports, one per run
  * @returns `[id, outcome]` pairs, each failing id once, in report order
  */
 export function historyOutcomes(
     failingReports: unknown[],
-    history: unknown
+    history: unknown[]
 ): [string, string][] {
     const ids = new Set<string>();
     for (const report of failingReports) {
         for (const id of failingTestIds(parseReport(report))) ids.add(id);
     }
-    const byId = new Map<string, ReportTest[]>();
-    for (const { id, test } of reportTests(history).entries) {
-        byId.set(id, [...(byId.get(id) ?? []), test]);
-    }
-    return [...ids].map((id) => [id, outcome(byId.get(id) ?? [])]);
+    const reports = history.map((report) => {
+        const byId = new Map<string, ReportTest[]>();
+        for (const { id, test } of reportTests(report).entries) {
+            byId.set(id, [...(byId.get(id) ?? []), test]);
+        }
+        return byId;
+    });
+    return [...ids].map((id) => [
+        id,
+        buildOutcome(reports.map((byId) => outcome(byId.get(id) ?? []))),
+    ]);
 }
 
 function toPosix(p: string): string {
@@ -212,18 +269,42 @@ function readReport(file: string): unknown {
 function main(argv: string[]): number {
     if (argv.length < 2) {
         process.stderr.write(
-            'Usage: node skills/failure-analyser/scripts/history-outcomes.ts <failing results.json>... <history results.json>\n'
+            "Usage: node skills/failure-analyser/scripts/history-outcomes.ts <failing results.json>... <history build's folder or results.json>\n"
         );
         return 2;
     }
-    const historyFile = argv.at(-1) as string;
+    const source = argv.at(-1) as string;
+    const warnings: string[] = [];
     let lines: [string, string][];
-    let globalErrors: number;
     try {
         const failing = argv.slice(0, -1).map(readReport);
-        const history = readReport(historyFile);
+        const isFolder = existsSync(source) && statSync(source).isDirectory();
+        const artifacts = isFolder ? buildArtifacts(source) : [];
+        const files = isFolder
+            ? artifacts
+                  .map((artifact) => path.join(artifact, REPORT))
+                  .filter((file) => existsSync(file))
+            : [source];
+        if (files.length === 0) {
+            throw new Error(`${source} holds no ${REPORT}`);
+        }
+        const history = files.map(readReport);
         lines = historyOutcomes(failing, history);
-        globalErrors = parseReport(history).errors?.length ?? 0;
+        // Repeats of one suite may differ in number from build to build; parts don't.
+        const parts = isSplit(failing) ? failing.length : 0;
+        const expected = Math.max(artifacts.length, parts);
+        if (isFolder && files.length < expected) {
+            warnings.push(
+                `${source} has ${files.length} report(s) where ${expected} were expected; an absent test may be in a missing one`
+            );
+        }
+        files.forEach((file, i) => {
+            const errors = parseReport(history[i]).errors?.length ?? 0;
+            if (errors === 0) return;
+            warnings.push(
+                `${file} has ${errors} error(s) outside any test, such as a spec that failed to load; its tests read as absent`
+            );
+        });
     } catch (error) {
         process.stderr.write(
             `${error instanceof Error ? error.message : String(error)}\n`
@@ -235,10 +316,8 @@ function main(argv: string[]): number {
             `${lines.map(([id, result]) => `${id}\t${result}`).join('\n')}\n`
         );
     }
-    if (globalErrors > 0) {
-        process.stderr.write(
-            `warning: ${historyFile} has ${globalErrors} error(s) outside any test, such as a spec that failed to load; its tests read as absent\n`
-        );
+    for (const warning of warnings) {
+        process.stderr.write(`warning: ${warning}\n`);
     }
     return 0;
 }
