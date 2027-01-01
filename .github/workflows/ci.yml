@@ -21,7 +21,7 @@ jobs:
             - run: npm test
             - run: npm run typecheck
             - run: npm run format:check
-    # Starts the real Claude Code with the limits analyse.yml gives it, against a made-up Claude
+    # Starts the real Claude Code with the limits action.yml gives it, against a made-up Claude
     # API, and checks that commands can't reach another host or write outside the working folder.
     agent-limits:
         runs-on: ubuntu-24.04
@@ -32,6 +32,26 @@ jobs:
                   node-version-file: .nvmrc
             - run: ./agent-run/install.sh
             - run: npm run test:limits
+    # Runs the action itself without a key. It has to load, read this run with the job's token and
+    # stop with a message that says what to do. No AI runs. A fork's pull request is skipped before
+    # the key is looked at, so the job leaves those out.
+    action-without-key:
+        if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
+        runs-on: ubuntu-24.04
+        permissions:
+            actions: read
+            contents: read
+        steps:
+            - uses: actions/checkout@v7
+            - uses: ./
+              id: analyse
+              continue-on-error: true
+            - name: Check that it stopped
+              env:
+                  OUTCOME: ${{ steps.analyse.outcome }}
+              run: |
+                  echo "The action ended with: $OUTCOME"
+                  [ "$OUTCOME" = failure ]
     # Checks that the HTML and blob reports of old and new Playwright versions still give the same
     # results as the JSON report. Their format isn't documented, so a new version can change it.
     playwright-versions:
@@ -48,7 +68,7 @@ jobs:
             - run: node playwright-versions/check.ts "$VERSION"
               env:
                   VERSION: ${{ matrix.version }}
-    # Draws the made-up sample reports the way analyse.yml does, so a pull request shows how a
+    # Draws the made-up sample reports the way action.yml does, so a pull request shows how a
     # report looks: the short version on this run's page, the full one as a web page.
     sample-report:
         runs-on: ubuntu-latest

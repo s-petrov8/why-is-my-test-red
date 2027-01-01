@@ -1,8 +1,8 @@
 # Puts the analyser's reports on the project's GitHub Pages site, where people read them without a
 # GitHub account. A project that wants this calls it from its listener workflow, as a job of its own
-# after analyse.yml and pinned to the same release:
+# after the action's job and pinned to the same release:
 #
-#   uses: s-petrov8/why-is-my-test-red/.github/workflows/publish.yml@v0.4.0
+#   uses: s-petrov8/why-is-my-test-red/.github/workflows/publish.yml@v1
 #
 # Anyone can read the site, also when the repo is private. It replaces whatever else the repo has
 # on GitHub Pages. The caller's job needs actions: read, pages: write and id-token: write.

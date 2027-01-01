@@ -20,7 +20,7 @@ skills/failure-analyser/
     SKILL.md             the analyser's method
     scripts/             the scripts the skill runs, with their unit tests
 agent-run/
-    run.sh               runs the agent inside its limits, for the workflow
+    run.sh               runs the agent inside its limits, for the action
     settings.json        the limits
     install.sh           installs Claude Code and its sandbox on the runner
 schema/
@@ -68,7 +68,7 @@ claude plugin install why-is-my-test-red@why-is-my-test-red
 The root `README.md` has the usual setup: one job in the workflow that runs the tests, and one secret. The job runs these steps:
 
 1. It checks that there is a key and that the build isn't from a fork.
-2. `prepare.ts` downloads the reports, earlier builds and code into the working folder, and hides secrets. Only this step gets the job's GitHub token. When there is nothing to explain, such as a build without a report, it writes the answer itself with a note that says what to do, and no AI runs.
+2. `prepare.ts` downloads the reports, earlier builds and code into the working folder, and hides secrets. Only this step and the one before it get the job's GitHub token. When there is nothing to explain, such as a build without a report, it writes the answer itself with a note that says what to do, and no AI runs.
 3. The agent explains the build, inside its limits.
 4. `check-answer.ts` checks the answer, and `report-page.ts` draws the report.
 
@@ -78,25 +78,28 @@ The root `README.md` has the usual setup: one job in the workflow that runs the 
 
 **A pull request** is built merged into its target branch, so the code is read at that merge commit when GitHub still has it.
 
-The reusable workflow `analyse.yml` takes:
+The action, `action.yml`, takes:
 
 - `run_id`: the failed run of the calling repo to explain; empty means the run the job is in.
 - `model`: the model passed to `claude --model`; empty means `sonnet`.
-- `base_url`: an Anthropic-compatible endpoint; empty means Anthropic's own.
+- `base_url`: another provider's Anthropic-compatible endpoint; empty means Anthropic's own. The key is then sent both as `x-api-key` and as a bearer token, and `oauth_token` isn't used.
 - `allow_fork_runs`, default `false`: also analyse a run whose head repo isn't the calling repo.
 - `agent_log`, default `false`: also upload the agent's log.
-- the secret `api_key`: the key for the endpoint. Give this or `oauth_token`.
-- the secret `oauth_token`: a Claude subscription token from `claude setup-token`, for Anthropic's own endpoint. When both are set, Claude Code uses the API key.
+- `api_key`: the key for the endpoint, from a secret of any name. Give this or `oauth_token`.
+- `github_token`: the token that reads the builds and the code; the job's own by default.
+- `oauth_token`: a Claude subscription token from `claude setup-token`, for Anthropic's own endpoint. When both are set, Claude Code uses the API key.
 
-Opus 5.5 needs Claude Code 2.1.280 or later; the workflow installs 2.1.341 (`agent-run/install.sh`).
+Opus 5.5 needs Claude Code 2.1.280 or later; the action installs 2.1.341 (`agent-run/install.sh`).
 
-The workflow checks out this plugin at the commit the caller pinned, read from `job.workflow_repository` and `job.workflow_sha`, so a project runs the skill of its own release. The answer goes only to the run, unless the project publishes its reports as described below. The job summary holds the short version of the report and links to the full one, the artifact `why-is-my-test-red-<run_id>.html`, which opens in the browser. `answer.json`, `report.json` and `prepared.json` are in the artifact `analysis-<run_id>`. When the analyser wrote no report, the summary says so and gives what `answer.json` says of each group. An answer that breaks a rule of `check-answer.ts` fails the job, with the errors in the summary and in `answer-check.txt` in the artifact.
+GitHub downloads this repo with the action, at the release or commit the caller pinned, so a project runs the skill of its own release. The answer goes only to the run, unless the project publishes its reports as described below. The job summary holds the short version of the report and links to the full one, the artifact `why-is-my-test-red-<run_id>.html`, which opens in the browser. `answer.json`, `report.json` and `prepared.json` are in the artifact `analysis-<run_id>`. When the analyser wrote no report, the summary says so and gives what `answer.json` says of each group. An answer that breaks a rule of `check-answer.ts` fails the job, with the errors in the summary and in `answer-check.txt` in the artifact.
+
+The caller's job sets the machine and the time limit. The action needs an Ubuntu runner, only GitHub's own are tested, and it stops the agent after 40 minutes. Give it a job of its own: it installs Node and Claude Code, and turns off an Ubuntu setting that its sandbox can't work with.
 
 **Limits on the agent.** `agent-run/run.sh` and `agent-run/settings.json` set them. Claude Code's sandbox runs every shell command of the agent, and no command can ask to leave it:
 
-- **Network:** commands reach no other machine. Only Claude Code itself talks to the Claude API.
+- **Network:** commands reach no other machine. Only Claude Code itself talks to the AI provider.
 - **Files:** commands and the Write tool write only to the working folder. They can't change the plugin's scripts, which later steps run outside the sandbox.
-- **Credentials:** commands don't get the API key, the subscription token or a GitHub token.
+- **Credentials:** commands don't get the provider's key, the subscription token or a GitHub token.
 
 If the sandbox can't start, the agent doesn't either. The CI job `agent-limits` checks these limits on every pull request of this repo, with the real Claude Code and a made-up Claude API (`npm run test:limits`, on Linux).
 
@@ -108,7 +111,7 @@ A project adds two things to the job above to give the analyser its app's logs, 
 
 **A config**, `.github/why-is-my-test-red.yml` in the project's repo, as described under Inputs below.
 
-**The evidence.** Each job of the suite uploads its reports, app logs and build record with the `upload-evidence` action, pinned to the same release as the workflow, after the tests run and whether they passed or not:
+**The evidence.** Each job of the suite uploads its reports, app logs and build record with the `upload-evidence` action, pinned to the same release as the analyser, after the tests run and whether they passed or not:
 
 ```yaml
 - uses: s-petrov8/why-is-my-test-red/.github/actions/upload-evidence@v1
@@ -147,17 +150,19 @@ permissions: {}
 jobs:
     analyse:
         if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'failure'
+        runs-on: ubuntu-24.04
+        timeout-minutes: 60
         permissions:
             actions: read
             contents: read
-        uses: s-petrov8/why-is-my-test-red/.github/workflows/analyse.yml@v1
-        with:
-            run_id: ${{ inputs.run_id || format('{0}', github.event.workflow_run.id) }}
-        secrets:
-            api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+        steps:
+            - uses: s-petrov8/why-is-my-test-red@v1
+              with:
+                  api_key: ${{ secrets.AI_API_KEY }}
+                  run_id: ${{ inputs.run_id || github.event.workflow_run.id }}
 ```
 
-A `workflow_run` listener gets the base repo's secrets even when the run it follows came from a stranger's pull request. So the workflow first reads the run's head repo, and when it isn't the calling repo it skips the analysis with a notice in the summary, unless the caller sets `allow_fork_runs: true`.
+A `workflow_run` listener gets the base repo's secrets even when the run it follows came from a stranger's pull request. So the action first reads the run's head repo, and when it isn't the calling repo it skips the analysis with a notice in the summary, unless the caller sets `allow_fork_runs: true`.
 
 **Public reports.** GitHub shows a run's summary and files only to people who are signed in. A project that wants everyone to be able to read its reports can put them on its GitHub Pages site. Set Source to GitHub Actions in the repo's settings under Pages, and give the listener above a second job:
 
@@ -244,7 +249,7 @@ node skills/failure-analyser/scripts/check-answer.ts answer.json
 
 checks the answer against the schema and that each group's `first_failing` fits its `last_passed`: both set or both `null`, newer than `last_passed`, and not newer than the failing build. It also checks that `commits_since_last_pass` is set exactly when `last_passed` is, and the 0.85 cap above 32 commits with its evidence line, and that a group whose app and test disagree has an evidence line starting `Looks intended: `. It prints that the answer matches and one line per group, or exits 1 with one line per broken rule, each naming where in the answer it broke. `json-schema.ts` supports only the keywords this repo's schemas use. It walks the whole schema once, when the script that uses it loads, and refuses any other keyword anywhere in it, so no rule is skipped for a file that happens not to reach it.
 
-One more option checks the answer against the build. The skill and the workflow give it whenever a run of the failing build has a report.
+One more option checks the answer against the build. The skill and the action give it whenever a run of the failing build has a report.
 
 ```bash
 node skills/failure-analyser/scripts/check-answer.ts answer.json \
