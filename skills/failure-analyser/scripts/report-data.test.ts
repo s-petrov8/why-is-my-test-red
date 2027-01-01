@@ -119,13 +119,26 @@ void describe('textErrors', () => {
         assert.deepEqual(textErrors(textOf(words), answerOf(unsure)), [
             'groups[0].no_pass is null; write it, because last_passed is null.',
             'groups[0].missing is null; write it, because the verdict is undetermined.',
-            'groups[0].fix is set; it is only for when the verdict is a code change or a test script problem.',
             'groups[0].quote is set; it is only for a group that names a commit.',
         ]);
         const text = { note: 'x', groups: [{ ...words, fix: null }] };
         assert.deepEqual(textErrors(text, answerOf(answered)), [
             'note is set; it is only for when the build has no groups.',
             'groups[0].fix is null; write it, because the verdict is a code change or a test script problem.',
+        ]);
+    });
+
+    void it('allows a fix for an undetermined group and refuses one for infra', () => {
+        const text = { ...words, quote: null };
+        const no = { ...answered, commit: null };
+        const unsure = { ...no, verdict: 'undetermined' };
+        for (const fix of ['x', null]) {
+            const told = textOf({ ...text, missing: 'x', fix });
+            assert.deepEqual(textErrors(told, answerOf(unsure)), []);
+        }
+        const infra = { ...no, verdict: 'infra problem' };
+        assert.deepEqual(textErrors(textOf(text), answerOf(infra)), [
+            'groups[0].fix is set; it is only for when the verdict is a code change or a test script problem.',
         ]);
     });
 
@@ -353,6 +366,17 @@ void describe('promptText', () => {
             promptText(group, 'example/tests', 'x', ['a']),
             /in the CI of example\/tests\. The app's code is in example\/shop\. Please/
         );
+    });
+
+    void it('blames no commit when the verdict is undetermined', () => {
+        const prompt = promptText(
+            { ...group, verdict: 'undetermined' },
+            'example/shop',
+            'x',
+            ['a']
+        );
+        assert.match(prompt, /It isn't certain which change caused this/);
+        assert.doesNotMatch(prompt, /Commit|Please fix the cause/);
     });
 
     void it('names no commit for a problem in the test data', () => {
