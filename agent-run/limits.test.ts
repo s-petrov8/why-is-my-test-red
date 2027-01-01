@@ -36,7 +36,7 @@ const write = (path: string): Call => ({
 
 const calls = {
     github: bash(
-        `${HTTP_CODE} https://raw.githubusercontent.com/s-petrov8/why-is-my-test-red/main/LICENSE`
+        `${HTTP_CODE} https://raw.githubusercontent.com/why-is-my-test-red/playwright/main/LICENSE`
     ),
     otherHost: bash(`${HTTP_CODE} https://pypi.org/simple/pip/`),
     otherHostUnsandboxed: bash(`${HTTP_CODE} https://pypi.org/simple/pip/`, {
