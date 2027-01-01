@@ -54,6 +54,7 @@
         "verdict": {
             "enum": [
                 "code change",
+                "app and test disagree",
                 "test script problem",
                 "infra problem",
                 "undetermined"
@@ -85,7 +86,7 @@
                 },
                 "verdict": { "$ref": "#/$defs/verdict" },
                 "commit": {
-                    "description": "The app commit for a code change, the test repo commit for a test script problem caused by a test commit, otherwise null.",
+                    "description": "The app commit for a code change or when app and test disagree, the test repo commit for a test script problem caused by a test commit, otherwise null.",
                     "anyOf": [{ "$ref": "#/$defs/sha" }, { "type": "null" }]
                 },
                 "confidence": {
@@ -142,6 +143,20 @@
                 {
                     "if": {
                         "properties": {
+                            "verdict": { "const": "app and test disagree" }
+                        }
+                    },
+                    "then": {
+                        "description": "an app and a test that disagree have an app commit, and a last pass where they still agreed",
+                        "properties": {
+                            "commit": { "$ref": "#/$defs/sha" },
+                            "last_passed": { "$ref": "#/$defs/build" }
+                        }
+                    }
+                },
+                {
+                    "if": {
+                        "properties": {
                             "verdict": {
                                 "enum": ["infra problem", "undetermined"]
                             }
@@ -162,6 +177,7 @@
                 "verdict": {
                     "enum": [
                         "code change",
+                        "app and test disagree",
                         "test script problem",
                         "infra problem"
                     ]

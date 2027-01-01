@@ -26,6 +26,7 @@ import {
     type AnswerGroup,
     type ReportText,
     type TextGroup,
+    type TextStep,
 } from './report-data.ts';
 import type { QuotedLine, Report, ReportGroup } from './report-page.ts';
 
@@ -59,7 +60,10 @@ const words: TextGroup = {
     received: '€60.00',
     no_pass: null,
     missing: null,
+    story: null,
     fix: 'Round the sum once.',
+    if_intended: null,
+    if_not: null,
 };
 
 function answerOf(...groups: AnswerGroup[]): Answer {
@@ -135,6 +139,29 @@ void describe('textErrors', () => {
         };
         const text = { ...words, missing: 'x', fix: null };
         assert.deepEqual(textErrors(textOf(text), answerOf(unsure)), []);
+    });
+
+    void it('wants a story and both ways out exactly when app and test disagree', () => {
+        const both: AnswerGroup = {
+            ...answered,
+            verdict: 'app and test disagree',
+        };
+        const reason = 'the verdict is app and test disagree';
+        assert.deepEqual(textErrors(textOf(words), answerOf(both)), [
+            'groups[0].fix is set; it is only for when the verdict is a code change or a test script problem.',
+            `groups[0].story is null; write it, because ${reason}.`,
+            `groups[0].if_intended is null; write it, because ${reason}.`,
+            `groups[0].if_not is null; write it, because ${reason}.`,
+        ]);
+        const told = {
+            ...words,
+            fix: null,
+            story: [{ commit: SHA, text: 'x' }],
+            if_intended: 'x',
+            if_not: 'x',
+        };
+        assert.deepEqual(textErrors(textOf(told), answerOf(both)), []);
+        assert.equal(textErrors(textOf(told), answerOf(answered)).length, 4);
     });
 
     void it('refuses the word test in an area', () => {
@@ -305,6 +332,19 @@ void describe('promptText', () => {
                 'What to do: Round once.',
                 'Check this against the code before you change anything. Then run tests/a.spec.ts to verify the fix.',
             ].join('\n\n')
+        );
+    });
+
+    void it('says whether the change was intended when there are two ways out', () => {
+        const ask = (intended: boolean): string =>
+            promptText(group, 'example/shop', 'x', ['a'], intended);
+        assert.match(
+            ask(true),
+            /The change to the app was intended, so please update the tests .*\n\nCommit 01234567 changed the app: see line 4/
+        );
+        assert.match(
+            ask(false),
+            /The change to the app wasn't intended, so please change the app\.\n/
         );
     });
 
@@ -555,6 +595,58 @@ void describe('report-data command line', () => {
             group.prompt ?? '',
             /Then run e2e\/tests\/cart\.spec\.ts to verify the fix\.$/
         );
+    });
+
+    void it('tells the story with dates from git and gives both ways out', () => {
+        const file = path.join(root, 'answer.json');
+        const before = readFileSync(file, 'utf8');
+        const answer = JSON.parse(before) as Answer;
+        answer.groups[0].verdict = 'app and test disagree';
+        write('answer.json', answer);
+        const step = (commit: string | null): TextStep => ({
+            commit,
+            text: 'A step.',
+        });
+        const told = (...story: TextStep[]): Partial<TextGroup> => ({
+            story,
+            fix: null,
+            if_intended: 'Expect 60.',
+            if_not: 'Round once.',
+        });
+        const { start, note, round } = commits;
+        const short = (sha: string): string => sha.slice(0, 8);
+        assert.deepEqual(errorsFor(told(step(round), step(note))), [
+            `- groups[0].story[1].commit ${short(note)} came before ${short(round)}, which an earlier step names; tell the steps in order.`,
+        ]);
+        assert.deepEqual(errorsFor(told(step(SHA), step(start))), [
+            `- groups[0].story[0].commit 01234567 isn't in the code the failing build ran.`,
+            `- groups[0].story has no step for commit ${short(round)}, which the group names.`,
+        ]);
+        write(
+            'report-text.json',
+            textOf({ ...words, ...told(step(start), step(round), step(null)) })
+        );
+        const { status, output } = run();
+        write('answer.json', before);
+        assert.equal(status, 0, output);
+        const report = JSON.parse(
+            readFileSync(path.join(root, 'report.json'), 'utf8')
+        ) as Report;
+        const [group] = report.groups;
+        assert.deepEqual(group.story?.slice(1), [
+            {
+                text: 'A step.',
+                commit: {
+                    sha: round,
+                    repo: 'example/shop',
+                    date: '2027-03-01T10:00:00+01:00',
+                },
+            },
+            { text: 'A step.', commit: null },
+        ]);
+        assert.equal(group.prompt, null);
+        assert.match(group.ways_out?.intended.prompt ?? '', /Expect 60\./);
+        assert.match(group.ways_out?.not_intended.prompt ?? '', /Round once\./);
     });
 
     void it('reads every part of an earlier build of a split suite', () => {

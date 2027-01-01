@@ -19,7 +19,7 @@
             "tests": [
                 "tests/orders.spec.ts > orders > should find an order by its number"
             ],
-            "verdict": "code change",
+            "verdict": "app and test disagree",
             "confidence": 0.95,
             "flake": false,
             "leaning": null,
@@ -73,7 +73,35 @@
                 }
             ],
             "first_failing": 7000000218,
-            "prompt": "Order search: 1 test fails since build 218 in the CI of example/shop. Please fix the cause.\n\nCommit 83c9a638 broke it: see line 31 of src/orders/SearchForm.tsx, which it added. The search button is now called \"Find orders\". The tests still look for \"Search\".\n\nWhat to do: The new name looks intended, so look for \"Find orders\" in the test. If it wasn't, give the button its old name back.\n\nCheck this against the code before you change anything. Then run tests/orders.spec.ts to verify the fix."
+            "prompt": null,
+            "story": [
+                {
+                    "text": "The form had a button called \"Search\", and the test clicked it by that name.",
+                    "commit": null
+                },
+                {
+                    "text": "The button and the help page were changed to say \"Find orders\". The test was left as it was.",
+                    "commit": {
+                        "sha": "83c9a63838adbd19539916b081a9b70526eec5a6",
+                        "repo": "example/shop",
+                        "date": "2027-03-04T10:12:00Z"
+                    }
+                },
+                {
+                    "text": "The test still looks for \"Search\" and finds no such button.",
+                    "commit": null
+                }
+            ],
+            "ways_out": {
+                "intended": {
+                    "text": "In tests/orders.spec.ts, look for a button called \"Find orders\" instead of \"Search\".",
+                    "prompt": "Order search: 1 test fails since build 218 in the CI of example/shop. The change to the app was intended, so please update the tests and leave the app as it is.\n\nCommit 83c9a638 changed the app: see line 31 of src/orders/SearchForm.tsx, which it added. The search button is now called \"Find orders\". The tests still look for \"Search\".\n\nWhat to do: In tests/orders.spec.ts, look for a button called \"Find orders\" instead of \"Search\".\n\nCheck this against the code before you change anything. Then run tests/orders.spec.ts to verify the fix."
+                },
+                "not_intended": {
+                    "text": "In src/orders/SearchForm.tsx, call the button \"Search\" again. The label in the help page changed too, so change that back as well.",
+                    "prompt": "Order search: 1 test fails since build 218 in the CI of example/shop. The change to the app wasn't intended, so please change the app.\n\nCommit 83c9a638 changed the app: see line 31 of src/orders/SearchForm.tsx, which it added. The search button is now called \"Find orders\". The tests still look for \"Search\".\n\nWhat to do: In src/orders/SearchForm.tsx, call the button \"Search\" again. The label in the help page changed too, so change that back as well.\n\nCheck this against the code before you change anything. Then run tests/orders.spec.ts to verify the fix."
+                }
+            }
         },
         {
             "area": "gift card",

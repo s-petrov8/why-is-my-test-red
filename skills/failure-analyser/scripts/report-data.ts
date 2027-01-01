@@ -1,8 +1,9 @@
 /**
  * Writes report.json, everything the report on a failed build shows. The words
  * are the analyser's, from report-text.json. The facts are read here: each
- * build's result from the downloaded reports, and the commit's date and quoted
- * lines from git, so a quoted line that isn't in the commit is refused.
+ * build's result from the downloaded reports, and the commits' dates and quoted
+ * lines from git, so a commit that isn't in the build or a quoted line that
+ * isn't in the commit is refused.
  *
  * Usage: node skills/failure-analyser/scripts/report-data.ts <working folder>
  *            --repo <owner/repo>
@@ -15,7 +16,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { answerErrors } from './check-answer.ts';
+import { answerErrors, DISAGREE } from './check-answer.ts';
 import { ID_SEPARATOR } from './failing-tests.ts';
 import {
     buildArtifacts,
@@ -38,6 +39,7 @@ import {
     type QuotedLine,
     type Report,
     type ReportGroup,
+    type Step,
 } from './report-page.ts';
 import { stoppedNote, type StoppedRun } from './tests-run.ts';
 
@@ -73,6 +75,12 @@ export interface TextLine {
     line?: number;
 }
 
+/** One step of a group's story, with the commit it is about. */
+export interface TextStep {
+    commit: string | null;
+    text: string;
+}
+
 /** One group of report-text.json, the analyser's words. */
 export interface TextGroup {
     area: string;
@@ -82,7 +90,10 @@ export interface TextGroup {
     received: string;
     no_pass: string | null;
     missing: string | null;
+    story: TextStep[] | null;
     fix: string | null;
+    if_intended: string | null;
+    if_not: string | null;
 }
 
 export interface ReportText {
@@ -127,7 +138,7 @@ export function textErrors(text: ReportText, answer: Answer): string[] {
     const errors: string[] = [];
     const only = (
         field: string,
-        value: string | null,
+        value: string | TextStep[] | null,
         wanted: boolean,
         reason: string
     ): void => {
@@ -160,6 +171,14 @@ export function textErrors(text: ReportText, answer: Answer): string[] {
             verdict === 'code change' || verdict === 'test script problem',
             'the verdict is a code change or a test script problem'
         );
+        for (const name of ['story', 'if_intended', 'if_not'] as const) {
+            only(
+                `${at}.${name}`,
+                group[name],
+                verdict === DISAGREE,
+                `the verdict is ${DISAGREE}`
+            );
+        }
         if (/\btests?\b/i.test(group.area)) {
             errors.push(
                 `${at}.area is "${group.area}"; leave out the word test, which the report adds.`
@@ -305,24 +324,31 @@ export function stateOf(outcomes: string[]): 'passed' | 'failed' | 'no result' {
 /**
  * Writes the prompt the report's button copies. It holds the analyser's own
  * words and the names of commits, files and repos, and no other text from the
- * build, because an agent that can change code will read it.
+ * build, because an agent that can change code will read it. When app and test
+ * disagree, the person picks a prompt by what was intended, so it says that.
  * @param group - the group, with its commit and quote
  * @param repo - the repo whose build failed
  * @param fix - the analyser's advice
  * @param specs - the repo paths of the group's spec files
+ * @param intended - whether the change was, for a group with both ways out
  */
 export function promptText(
     group: ReportGroup,
     repo: string,
     fix: string,
-    specs: string[]
+    specs: string[],
+    intended?: boolean
 ): string {
     const { commit, quote, tests } = group;
     const app = commit?.repo;
     const start = [
         `${headline(group)} in the CI of ${repo}.`,
         ...(app && app !== repo ? [`The app's code is in ${app}.`] : []),
-        'Please fix the cause.',
+        intended === undefined
+            ? 'Please fix the cause.'
+            : intended
+              ? 'The change to the app was intended, so please update the tests and leave the app as it is.'
+              : "The change to the app wasn't intended, so please change the app.",
     ];
     const cause = [group.cause];
     if (commit) {
@@ -330,8 +356,9 @@ export function promptText(
         const place = quote
             ? `: see line ${line} of ${quote.file}, which it ${change}`
             : '';
-        const what = tests.length === 1 ? 'it' : 'them';
-        cause.unshift(`Commit ${shortSha(commit.sha)} broke ${what}${place}.`);
+        const broke = `broke ${tests.length === 1 ? 'it' : 'them'}`;
+        const did = intended === undefined ? broke : 'changed the app';
+        cause.unshift(`Commit ${shortSha(commit.sha)} ${did}${place}.`);
     }
     const files = specs.slice(0, SPECS_IN_PROMPT);
     if (specs.length > files.length) {
@@ -636,6 +663,57 @@ class Folder {
         };
     }
 
+    /**
+     * Reads the commits of a group's story.
+     * @param wanted - the story of report-text.json
+     * @param named - the commit the group names, which the story tells of
+     * @returns the steps with each commit's date, and one message per commit
+     *     that is missing, not in the failing build or out of order
+     */
+    story(
+        wanted: TextStep[],
+        named: string | null
+    ): { steps: Step[]; errors: string[] } {
+        const errors: string[] = [];
+        const seen: { clone: string; sha: string }[] = [];
+        const sides = [
+            { clone: this.app, built: this.code.app ?? 'HEAD' },
+            { clone: this.tests, built: this.code.tests },
+        ];
+        const steps = wanted.map(({ commit: sha, text }, i): Step => {
+            if (sha === null) return { text, commit: null };
+            const clone = sides.find(({ clone, built }) =>
+                isAncestor(clone, sha, built)
+            )?.clone;
+            if (clone === undefined) {
+                errors.push(
+                    `story[${i}].commit ${shortSha(sha)} isn't in the code the failing build ran.`
+                );
+                return { text, commit: null };
+            }
+            const later = seen.find(
+                (other) =>
+                    other.clone === clone &&
+                    other.sha !== sha &&
+                    isAncestor(clone, sha, other.sha)
+            );
+            if (later) {
+                errors.push(
+                    `story[${i}].commit ${shortSha(sha)} came before ${shortSha(later.sha)}, which an earlier step names; tell the steps in order.`
+                );
+            }
+            seen.push({ clone, sha });
+            const date = git(clone, ['show', '-s', '--format=%cI', sha]).trim();
+            return { text, commit: { sha, repo: githubRepo(clone), date } };
+        });
+        if (named !== null && !wanted.some(({ commit }) => commit === named)) {
+            errors.push(
+                `story has no step for commit ${shortSha(named)}, which the group names.`
+            );
+        }
+        return { steps, errors };
+    }
+
     /** Says where a group's tests fail; null when the build has one project. */
     browsers(group: AnswerGroup): string | null {
         const names = this.reports.flatMap((report) =>
@@ -674,10 +752,21 @@ export function buildReport(
     const folder = new Folder(root, answer.failing_build);
     const errors: string[] = [];
     const groups = answer.groups.map((answered, i): ReportGroup => {
-        const { quote: wanted, fix, ...words } = text.groups[i];
+        const {
+            quote: wanted,
+            fix,
+            story: told,
+            if_intended,
+            if_not,
+            ...words
+        } = text.groups[i];
         const builds = folder.builds(answered);
         const found = folder.commit(answered, wanted, builds);
         errors.push(...found.errors.map((error) => `groups[${i}].${error}`));
+        const story = told && folder.story(told, answered.commit);
+        errors.push(
+            ...(story?.errors ?? []).map((error) => `groups[${i}].${error}`)
+        );
         const group: ReportGroup = {
             ...words,
             tests: answered.tests,
@@ -690,11 +779,26 @@ export function buildReport(
             quote: found.quote,
             builds,
             first_failing: answered.first_failing?.run_id ?? null,
+            story: story?.steps ?? null,
+            ways_out: null,
             prompt: null,
         };
+        const specs = folder.specs(answered);
         if (fix !== null) {
-            const specs = folder.specs(answered);
             group.prompt = promptText(group, repo, fix, specs);
+        }
+        if (if_intended !== null && if_not !== null) {
+            const way = (
+                text: string,
+                intended: boolean
+            ): { text: string; prompt: string } => ({
+                text,
+                prompt: promptText(group, repo, text, specs, intended),
+            });
+            group.ways_out = {
+                intended: way(if_intended, true),
+                not_intended: way(if_not, false),
+            };
         }
         return group;
     });

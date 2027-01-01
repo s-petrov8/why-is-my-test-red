@@ -444,6 +444,31 @@ void describe('htmlPage', () => {
         );
     });
 
+    void it('tells the story and gives both ways out with their prompts', () => {
+        const page = htmlPage({ ...FOUR, groups: [renamed] });
+        const text = visible(page);
+        for (const part of [
+            'App and test disagree 95% sure',
+            'What happened:',
+            '83c9a638 , 4 Mar, 10:12 UTC',
+            `If the change was intended, fix the test ${renamed.ways_out?.intended.text}`,
+            `If it wasn't, change the app ${renamed.ways_out?.not_intended.text}`,
+        ]) {
+            assert.ok(text.includes(part), `${part} is not in: ${text}`);
+        }
+        assert.equal(page.split('data-prompt="').length, 3);
+        assert.doesNotMatch(visible(htmlPage(ONE)), /What happened|If the/);
+
+        const short = summaryText({ ...FOUR, groups: [renamed] }, 'x');
+        assert.match(short, /^2\. .*\[83c9a638\]\(.*4 Mar, 10:12 UTC\)$/m);
+        assert.match(
+            short,
+            /\*\*If the change was intended, fix the test:\*\*/
+        );
+        assert.match(short, /\*\*If it wasn't, change the app:\*\*/);
+        assert.match(short, /with a button that copies a prompt/);
+    });
+
     void it('starts with an overview whose rows lead to the cards in order', () => {
         const page = htmlPage(FOUR);
         const [, nav, cards] =
@@ -630,7 +655,7 @@ void describe('summaryText', () => {
             `| What broke | [Build&nbsp;212]${run(212)} | [213]${run(213)} | [214]${run(214)} | [215]${run(215)} | [216]${run(216)} | [217]${run(217)} | [218]${run(218)} | [219]${run(219)} | Why |`,
             '| :-- | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-- |',
             '| Delivery date, 1&nbsp;test | 🟢 | ⚪ | 🟠 | 🔴 | 🔴 | 🔴 | 🔴 | 🔴 | Not sure |',
-            `| Order search, 1&nbsp;test |  |  |  |  | 🟢 | 🟠 | 🔴 | 🔴 | Code change in [83c9a638](https://github.com/example/shop/commit/${renamed.commit?.sha}) |`,
+            `| Order search, 1&nbsp;test |  |  |  |  | 🟢 | 🟠 | 🔴 | 🔴 | App and test disagree since [83c9a638](https://github.com/example/shop/commit/${renamed.commit?.sha}) |`,
             '| Gift card, 2&nbsp;tests |  |  |  |  |  |  | 🟢 | 🔴 | Infra problem |',
             '| Wish list, 1&nbsp;test |  |  |  |  |  |  |  | 🔴 | Test script problem |',
             '',
