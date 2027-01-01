@@ -1,6 +1,6 @@
 {
     "name": "why-is-my-test-red",
-    "version": "0.4.0",
+    "version": "1.0.0",
     "description": "Explains why a CI build's tests failed: groups the failing tests by cause and gives each group a verdict, a confidence and evidence from the build, the CI history and the commits in between.",
     "author": { "name": "Stoyan Petrov" },
     "repository": "https://github.com/why-is-my-test-red/playwright",
