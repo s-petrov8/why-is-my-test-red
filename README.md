@@ -21,7 +21,7 @@ why-is-my-test-red:
         actions: read
         contents: read
     steps:
-        - uses: s-petrov8/why-is-my-test-red@v1
+        - uses: why-is-my-test-red/playwright@v1
           with:
               api_key: ${{ secrets.AI_API_KEY }}
 ```

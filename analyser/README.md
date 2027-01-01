@@ -59,7 +59,7 @@ The scripts are TypeScript run with plain `node`, so they need Node 22.18 or lat
 To install the plugin instead of loading it per session:
 
 ```bash
-claude plugin marketplace add s-petrov8/why-is-my-test-red
+claude plugin marketplace add why-is-my-test-red/playwright
 claude plugin install why-is-my-test-red@why-is-my-test-red
 ```
 
@@ -114,7 +114,7 @@ A project adds two things to the job above to give the analyser its app's logs, 
 **The evidence.** Each job of the suite uploads its reports, app logs and build record with the `upload-evidence` action, pinned to the same release as the analyser, after the tests run and whether they passed or not:
 
 ```yaml
-- uses: s-petrov8/why-is-my-test-red/.github/actions/upload-evidence@v1
+- uses: why-is-my-test-red/playwright/.github/actions/upload-evidence@v1
   if: ${{ !cancelled() }}
   with:
       app-repo: https://github.com/<owner>/<app repository>
@@ -156,7 +156,7 @@ jobs:
             actions: read
             contents: read
         steps:
-            - uses: s-petrov8/why-is-my-test-red@v1
+            - uses: why-is-my-test-red/playwright@v1
               with:
                   api_key: ${{ secrets.AI_API_KEY }}
                   run_id: ${{ inputs.run_id || github.event.workflow_run.id }}
@@ -173,7 +173,7 @@ publish:
         actions: read
         pages: write
         id-token: write
-    uses: s-petrov8/why-is-my-test-red/.github/workflows/publish.yml@v1
+    uses: why-is-my-test-red/playwright/.github/workflows/publish.yml@v1
 ```
 
 The site, `https://<owner>.github.io/<repo>/`, lists the failed builds and has a page for each report. The job links to the new page in its summary and in the run's graph.
