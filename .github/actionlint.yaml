@@ -1,10 +1,8 @@
 paths:
-    .github/workflows/{analyse,publish}.yml:
+    .github/workflows/publish.yml:
         ignore:
             # job.workflow_repository and job.workflow_sha are documented GitHub contexts that
             # actionlint 1.7.12 doesn't know yet.
             - 'property "workflow_(repository|sha)" is not defined in object type'
-    .github/workflows/publish.yml:
-        ignore:
             # Neither does it know the documented queue of a concurrency group.
             - 'unexpected key "queue" for "concurrency" section'

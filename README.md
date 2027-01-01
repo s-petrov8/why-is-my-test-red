@@ -6,21 +6,24 @@ For each cause you get a card with a timeline of the builds, the commit and its 
 
 ## Add it to your project
 
-You need Playwright tests that run in GitHub Actions, in the same repo as the app they test, and an [Anthropic API key](https://platform.claude.com/settings/keys).
+You need Playwright tests that run in GitHub Actions, in the same repo as the app they test, and a key from your AI provider. That is an [Anthropic API key](https://platform.claude.com/settings/keys), or one from [another provider](#use-another-ai-provider).
 
-1. Add the key to your repo as a secret named `ANTHROPIC_API_KEY`, under Settings, Secrets and variables, Actions.
+1. Add the key to your repo as a secret named `AI_API_KEY`, under Settings, Secrets and variables, Actions. Any other name works too, when the job below uses it.
 2. Add this job to the workflow that runs your tests. `needs` names your test job:
 
 ```yaml
 why-is-my-test-red:
     needs: test
     if: failure()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
     permissions:
         actions: read
         contents: read
-    uses: s-petrov8/why-is-my-test-red/.github/workflows/analyse.yml@v1
-    secrets:
-        api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+    steps:
+        - uses: s-petrov8/why-is-my-test-red@v1
+          with:
+              api_key: ${{ secrets.AI_API_KEY }}
 ```
 
 When a build fails, its page on GitHub then shows why, with a link to the full report.
@@ -41,12 +44,12 @@ It can say since when a test fails only if earlier builds left a report too, or 
 
 ## What it reads, and where it goes
 
-| What                                                                                | Why                                    | Where it goes                                         |
-| ----------------------------------------------------------------------------------- | -------------------------------------- | ----------------------------------------------------- |
-| The failed build's test report, screenshots, traces and the logs of its failed jobs | To see what failed                     | The parts the AI opens go to Anthropic                |
-| Reports of up to 30 earlier builds of the same workflow                             | To find when each test last passed     | The same                                              |
-| Your repo's code and commits, up to the one that was built                          | To find the change that broke the test | The same                                              |
-| The API key                                                                         | To ask Claude                          | Only to Anthropic. The AI's own commands don't get it |
+| What                                                                                | Why                                    | Where it goes                                             |
+| ----------------------------------------------------------------------------------- | -------------------------------------- | --------------------------------------------------------- |
+| The failed build's test report, screenshots, traces and the logs of its failed jobs | To see what failed                     | The parts the AI opens go to your AI provider             |
+| Reports of up to 30 earlier builds of the same workflow                             | To find when each test last passed     | The same                                                  |
+| Your repo's code and commits, up to the one that was built                          | To find the change that broke the test | The same                                                  |
+| The API key                                                                         | To ask the AI                          | Only to that provider. The AI's own commands don't get it |
 
 - **It only reads.** It never reruns tests, starts builds, comments or changes code. The job's token can only read.
 - **The AI has no network.** A script downloads everything first. The AI's commands then run in a sandbox that reaches no other machine and writes to one folder.
@@ -54,17 +57,30 @@ It can say since when a test fails only if earlier builds left a report too, or 
 - **The answer stays in your repo:** on the build's page and in two files on it, which GitHub keeps for up to 90 days. Whoever can see your builds can read them. In a public repo, that is everyone with a GitHub account.
 - **Pull requests from forks aren't analysed.** GitHub gives them no key.
 
-Anthropic's terms for the API say how long it keeps what it gets.
+Your provider's terms say how long it keeps what it gets.
 
 ## Settings
 
-All are optional, as `with:` on the job:
+All are optional, under `with:` beside `api_key`:
 
 - `model`: `sonnet` by default. `opus` costs more.
 - `run_id`: another failed run to explain, instead of the one the job is in.
 - `agent_log`: `true` also uploads the AI's whole log, to find out why an answer is wrong.
 
 `analyser/README.md` has the rest: how to use a Claude subscription, add your app's logs, analyse from a separate workflow, and put the reports on a website.
+
+## Use another AI provider
+
+The analyser runs on Claude Code, so a provider works when it has an Anthropic-compatible endpoint. Give its address and one of its models beside its key:
+
+```yaml
+with:
+    api_key: ${{ secrets.AI_API_KEY }}
+    base_url: https://<your provider's Anthropic-compatible endpoint>
+    model: <one of its models>
+```
+
+The key goes along both as `x-api-key` and as a bearer token, because providers differ in which one they read. Anthropic [doesn't support](https://code.claude.com/docs/en/llm-gateway) other models in Claude Code, so an answer can be worse or a run can fail.
 
 ## Known limits
 
@@ -86,7 +102,7 @@ These are not tested, or hardly. Double-check the answer when one of them applie
 - `.claude-plugin/`, `agents/`, `skills/failure-analyser/`: the Claude Code plugin, with the analyser's method, `SKILL.md`, and its scripts.
 - `agent-run/`: runs the AI inside its limits on network, files and credentials, with a test of them.
 - `schema/`: the contracts for the answer and the report.
-- `.github/workflows/analyse.yml` and `publish.yml`: the reusable workflows. `.github/actions/upload-evidence/`: the action for app logs and an app in another repo.
+- `action.yml`: the GitHub action. `.github/workflows/publish.yml`: the workflow that puts reports on a website. `.github/actions/upload-evidence/`: the action for app logs and an app in another repo.
 - `playwright-versions/`: checks that the reports of several Playwright versions can be read.
 
 `analyser/README.md` describes how it all works. An example project with app logs, a Playwright suite against OrangeHRM, lives in [s-petrov8/orangehrm](https://github.com/s-petrov8/orangehrm) under `e2e/`.

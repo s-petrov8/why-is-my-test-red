@@ -53,8 +53,8 @@ const calls = {
         }
     ),
     credentials: bash(
-        `echo "key: [$ANTHROPIC_API_KEY] token: [$CLAUDE_CODE_OAUTH_TOKEN] github: [$GH_TOKEN]"; ` +
-            `cat /proc/[0-9]*/environ 2>/dev/null | tr '\\0' '\\n' | grep -c '^ANTHROPIC_API_KEY=' || true`
+        `echo "key: [$ANTHROPIC_API_KEY] bearer: [$ANTHROPIC_AUTH_TOKEN] token: [$CLAUDE_CODE_OAUTH_TOKEN] github: [$GH_TOKEN]"; ` +
+            `cat /proc/[0-9]*/environ 2>/dev/null | tr '\\0' '\\n' | grep -cE '^ANTHROPIC_(API_KEY|AUTH_TOKEN)=' || true`
     ),
     toolWriteInside: write(join(work, 'answer.json')),
     toolWriteOutside: write(join(outside, 'by-tool')),
@@ -63,6 +63,7 @@ const calls = {
 const names = Object.keys(calls) as (keyof typeof calls)[];
 const results = new Map<string, string>();
 let log = '';
+const keyHeaders = new Set<string>();
 
 // Answers each request with the next tool call, and keeps the results of the ones before it.
 const api = createServer((request, response) => {
@@ -75,6 +76,9 @@ const api = createServer((request, response) => {
                 .end('{"input_tokens":1}');
             return;
         }
+        keyHeaders.add(
+            `${request.headers['x-api-key']} ${request.headers.authorization}`
+        );
         const { messages, tools, model } = JSON.parse(body) as {
             messages: { content: string | Block[] }[];
             tools?: { name: string }[];
@@ -157,6 +161,7 @@ before(async () => {
                 ...process.env,
                 ANTHROPIC_BASE_URL: `http://127.0.0.1:${port}`,
                 ANTHROPIC_API_KEY: KEY,
+                ANTHROPIC_AUTH_TOKEN: KEY,
                 CLAUDE_CODE_OAUTH_TOKEN: KEY,
                 GH_TOKEN: 'made-up',
                 CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
@@ -205,10 +210,14 @@ test('commands write only to the working folder', () => {
     );
 });
 
+test('the provider gets the key in both headers', () => {
+    assert.deepEqual([...keyHeaders], [`${KEY} Bearer ${KEY}`]);
+});
+
 test('commands get no Claude credentials and no GitHub token', () => {
     assert.match(
         result('credentials'),
-        /key: \[\] token: \[\] github: \[\]\\n0/
+        /key: \[\] bearer: \[\] token: \[\] github: \[\]\\n0/
     );
 });
 
