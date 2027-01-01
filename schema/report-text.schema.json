@@ -61,7 +61,7 @@
                     ]
                 },
                 "fix": {
-                    "description": "What to change and what to leave alone, for the prompt the report's button copies. In the analyser's own words, with no text copied from logs, reports or commit messages. Set exactly when the verdict is a code change or a test script problem.",
+                    "description": "What to change and what to leave alone, for the prompt the report's button copies. In the analyser's own words, with no text copied from logs, reports or commit messages. Set when the verdict is a code change or a test script problem, and for an undetermined group when the evidence shows what to change but not which change caused it.",
                     "anyOf": [
                         { "type": "string", "minLength": 1, "maxLength": 900 },
                         { "type": "null" }

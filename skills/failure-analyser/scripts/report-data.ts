@@ -165,12 +165,16 @@ export function textErrors(text: ReportText, answer: Answer): string[] {
             verdict === 'undetermined',
             'the verdict is undetermined'
         );
-        only(
-            `${at}.fix`,
-            group.fix,
-            verdict === 'code change' || verdict === 'test script problem',
-            'the verdict is a code change or a test script problem'
-        );
+        // An undetermined group can have a fix: what to change can be known
+        // when which change caused the failure isn't.
+        if (verdict !== 'undetermined') {
+            only(
+                `${at}.fix`,
+                group.fix,
+                verdict === 'code change' || verdict === 'test script problem',
+                'the verdict is a code change or a test script problem'
+            );
+        }
         for (const name of ['story', 'if_intended', 'if_not'] as const) {
             only(
                 `${at}.${name}`,
@@ -345,13 +349,15 @@ export function promptText(
         `${headline(group)} in the CI of ${repo}.`,
         ...(app && app !== repo ? [`The app's code is in ${app}.`] : []),
         intended === undefined
-            ? 'Please fix the cause.'
+            ? group.verdict === 'undetermined'
+                ? "It isn't certain which change caused this, so check the cause first."
+                : 'Please fix the cause.'
             : intended
               ? 'The change to the app was intended, so please update the tests and leave the app as it is.'
               : "The change to the app wasn't intended, so please change the app.",
     ];
     const cause = [group.cause];
-    if (commit) {
+    if (commit && group.verdict !== 'undetermined') {
         const { line, change } = quote ? mainLine(quote) : {};
         const place = quote
             ? `: see line ${line} of ${quote.file}, which it ${change}`

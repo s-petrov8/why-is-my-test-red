@@ -307,7 +307,7 @@ The schema leaves out the 0.7 confidence rule: the scorer counts a group that br
 
 - **Code change**: a change to the application since the last passing build broke the test, including dependency updates.
 - **App and test disagree**: a commit changed the app on purpose, the app does what the commit set out to do, and a test that passed before doesn't fit it, such as a renamed button the test looks for by its old name. Either side can be changed, and the evidence can't say which one the team wants. It needs a commit, an earlier pass and evidence that the change was deliberate; without that evidence it is a code change. Not knowing the cause is undetermined.
-- **Test script problem**: the test itself is at fault, including a change to the test code and test data collisions.
+- **Test script problem**: the test itself is at fault, including a change to the test code and test data collisions. When the test was edited and the app it uses changed too, the edit is at fault only if the test as it was before would still pass on the new app.
 - **Infra problem**: something outside the code and the test broke it, such as the environment or a third-party service.
 - **Undetermined**: the evidence does not support any other verdict with a confidence of 0.7 or more.
 
@@ -323,8 +323,8 @@ People read a report, drawn from `answer.json`, facts from git and the builds, a
 - the exact line of the commit that broke the tests, linked to its place on the commit's page;
 - what the tests expected and what they got;
 - for an undetermined group, what is missing;
-- for a code change or a test script problem, a button that copies a prompt for the fix;
-- when app and test disagree, both ways out, each with its own prompt: fix the test if the change was intended, change the app if it wasn't.
+- for a code change, a test script problem or an undetermined group with a known fix, a button that copies a prompt for the fix;
+- when app and test disagree, both ways out, each with its own prompt: fix the test if the change was intended, bring back the app's old behaviour if it wasn't.
 
 The cards go from the oldest problem to the newest. A report with three groups or more starts with an overview of what broke when: a row for each group and a column for each build, with the marks of the timelines. On the web page, a row leads to its card. On the CI run page, the details of each group are folded away under the overview.
 
@@ -347,7 +347,7 @@ It is made in three steps:
 
     GitHub's run page takes only Markdown and strips buttons, so the short version has the timeline, the line and both values, and links to the web page for the prompt. The web page is one file that loads nothing from elsewhere. The script checks `report.json` against its schema, escapes every text and builds every link itself, because the file comes out of the agent's sandbox.
 
-The prompt holds the analyser's own words and the names of commits, files and repos. It holds no text from logs, reports, pages or commit messages, because a coding agent that can change code will read it. It asks that agent to check the cause against the code first. When app and test disagree there are two, and each says whether the change was intended. There is none for an infra problem or an undetermined group.
+The prompt holds the analyser's own words and the names of commits, files and repos. It holds no text from logs, reports, pages or commit messages, because a coding agent that can change code will read it. It asks that agent to check the cause against the code first. When app and test disagree there are two, and each says whether the change was intended. An undetermined group has one only when the evidence shows what to change but not which change caused it; it says that the cause isn't certain and blames no commit. There is none for an infra problem.
 
 The CI job `sample-report` draws two made-up reports on every pull request of this repo, from `skills/failure-analyser/scripts/fixtures/report-page/`. The scorer reads only `answer.json`.
 
