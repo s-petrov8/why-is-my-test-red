@@ -307,7 +307,7 @@ The schema leaves out the 0.7 confidence rule: the scorer counts a group that br
 
 - **Code change**: a change to the application since the last passing build broke the test, including dependency updates.
 - **App and test disagree**: a commit changed the app on purpose, the app does what the commit set out to do, and a test that passed before doesn't fit it, such as a renamed button the test looks for by its old name. Either side can be changed, and the evidence can't say which one the team wants. It needs a commit, an earlier pass and evidence that the change was deliberate; without that evidence it is a code change. Not knowing the cause is undetermined.
-- **Test script problem**: the test itself is at fault, including a change to the test code and test data collisions.
+- **Test script problem**: the test itself is at fault, including a change to the test code and test data collisions. When the test was edited and the app it uses changed too, the edit is at fault only if the test as it was before would still pass on the new app.
 - **Infra problem**: something outside the code and the test broke it, such as the environment or a third-party service.
 - **Undetermined**: the evidence does not support any other verdict with a confidence of 0.7 or more.
 
