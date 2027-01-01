@@ -24,7 +24,8 @@ The test repo's config, `.github/why-is-my-test-red.yml`, names the workflow who
 
 ## Verdicts
 
-- **Code change**: a change to the application since the test last passed broke it, including dependency updates. An intended change the test didn't follow, such as a renamed button or a reworded message, is a code change too: name the commit and say to update the test if the change was intended.
+- **Code change**: a change to the application since the test last passed broke it, including dependency updates.
+- **App and test disagree**: a commit changed the app on purpose, the app now does what that commit set out to do, and the test doesn't fit it, such as a renamed button the test looks for by its old name. Either side can be changed, and only the team knows which one it wants. Step 8 says when it applies. It is about not knowing what was intended, never about not knowing the cause: that is `undetermined`.
 - **Test script problem**: the test itself is at fault, including a change to the test code since it last passed and test data collisions, such as two tests or two runs creating records that clash.
 - **Infra problem**: something outside the app code and the test broke it, such as the runner, the network, the database or app container, or a third-party service.
 - **Undetermined**: the evidence does not support any other verdict with enough confidence.
@@ -34,7 +35,7 @@ The test repo's config, `.github/why-is-my-test-red.yml`, names the workflow who
 
 `CONFIDENCE_THRESHOLD = 0.7`
 
-Every group gets a `confidence` from 0 to 1: how strongly the evidence supports its best verdict and commit.
+Every group gets a `confidence` from 0 to 1: how strongly the evidence supports its best verdict and commit. When app and test disagree, it says how sure the cause and the commit are. Not knowing which side the team wants doesn't lower it, and giving both ways out doesn't raise it.
 
 - **High (0.9 and above)**: the whole chain is quoted. The test passed in an earlier build, the code difference between that build and the failing one holds one change that produces exactly the received value (or one infra event that explains the error), and no other change or event fits.
 - **Enough (0.7 to 0.9)**: the chain is complete, but one link is inferred rather than seen, for example the changed line explains the symptom but the trace doesn't show the received value, or the comparison is weaker because the earlier build recorded only an image tag, or a stalled request, as step 8 defines it, with no log line naming its cause.
@@ -347,8 +348,19 @@ With the groups final, settle each group's first failing build, as step 5 define
 The evidence decides, not how many tests failed. Many tests failing at once is not by itself evidence for any verdict: it shows only that they share something, a code path or an environment, so look for both. Check in this order and stop at the first that the evidence supports:
 
 1. **A commit on the failing path**: look first for an app or test-repo commit between a test's last passing run and the failing build that touches code the failing tests run through. Shared code counts, such as sign-in, sessions, setup and seed steps, a common validator, or a helper or fixture many tests use: one commit there can explain failures across unrelated tests.
-    - **Code change**: an app commit changes the behaviour the tests check, and that change explains the received value. Name that commit. When the change looks deliberate, say to update the test if it was intended.
-    - **Test script problem**: a test-repo commit changed the test, its page object, fixture, helper, factory or data in a way that explains the failure. Name that commit.
+    - **Code change**: an app commit changes the behaviour the tests check, and that change explains the received value. Name that commit.
+    - **App and test disagree**: an app commit explains the received value as above, and all of these hold:
+        1. The tests passed with the app as it was before the commit. A test with no earlier pass never agreed with the app.
+        2. The app does what the commit set out to do, and something besides the changed line and the commit's message shows it: the new behaviour is carried through in other places of the diff, such as its translations, documentation, types or the app's own tests, or it is a visible part of the app, such as a name, a text, a layout or a step, that isn't there by accident. Quote it in an evidence line that starts `Looks intended: `.
+        3. The tests fail only because they still expect the old behaviour, or because a step of theirs doesn't fit the new one.
+        4. Each side alone is a real fix: you can say what to change in the test so it passes with the new app, and what to change in the app so the failure goes away.
+
+        When one doesn't hold, it is a plain code change, such as an error, a wrong value, a side effect the commit didn't aim for, or a changed rule, calculation, permission, default or status code with nothing that shows it was wanted. A dependency update is a code change too. When you can't settle 2, say code change, and end the explanation with what to do if the change was intended.
+
+        A commit that changed the app and the test together is judged the same way: its own test edit doesn't prove which side is right. When the test would fail just the same without the app's change, it is a test script problem.
+
+    - **Test script problem**: a test-repo commit changed the test, its page object, fixture, helper, factory or data in a way that explains the failure by itself, whatever the app did. Name that commit.
+
 2. **Infra problem**: only with positive evidence from outside the code, such as container restarts, database connection errors, out-of-memory errors, DNS or network errors, a workflow step outside the tests failing, or a timeout with no application error, and only when no commit explains the failures better. A stalled request is such a timeout when all of these hold: the test failed on a timeout; its failing step waited on one request; that request shows `NO RESPONSE` in the trace with no error text or only a timeout, or carries a `[took N s]` mark in the log windows while the same URL answers quickly elsewhere in the build; the app logged no error for it; and no commit in the range touches its path, shared code included, as in step 1. Then the app or a container stalled: name it an infra problem and quote the request's start time and URL. A stall seldom logs its cause, so a missing cause in the logs is not a missing link.
 3. **Test script problem from test data**: no commit and no infra event explains it, and the failure comes from test data, such as generated values that clash with other records, records left over from another test, or an order the test assumes but the app does not promise.
 4. **Undetermined**: none of the above is supported. Say what you checked and what is missing.
@@ -400,12 +412,13 @@ Set `flake: true` when a test both passed and failed on the same app and test co
 - `schema_version` is `2`, the version of the schema this answer follows.
 - `stopped_early` is the field `tests-run.ts` printed in step 3: one entry for each run in which some test didn't run, `[]` when every run was full. A run with no report has no entry; with no report at all, write `[]`.
 - `failing_build`, `last_passed.run_id` and `first_failing.run_id` are run ids, as numbers.
-- `commit` is the full app sha for a code change, the test repo sha for a test script problem caused by a test commit, and `null` otherwise, including below `CONFIDENCE_THRESHOLD`.
+- `commit` is the full app sha for a code change or when app and test disagree, the test repo sha for a test script problem caused by a test commit, and `null` otherwise, including below `CONFIDENCE_THRESHOLD`.
 - `leaning` is `{ "verdict": "...", "commit": "<full sha or null>" }` below `CONFIDENCE_THRESHOLD`, otherwise `null`.
 - `last_passed` is the run where the group's tests last passed, with its app and test commits. `test_sha` is always set; `ohrm_sha` is the app commit, `null` when that run recorded only an image tag. When the group's tests passed last in different runs, use the newest by creation time, since one commit that broke them all came after it. That holds only while the newer run also ran newer code: when the runs' commits aren't in ancestor order, say so in the evidence and lower the confidence. When no passing run was found, use `null`.
 - `first_failing` is the group's first failing build, as step 5 defines it, with its commits read like those of `last_passed`. It is `null` exactly when `last_passed` is.
 - `commits_since_last_pass` is the number step 6 counted for the group's `last_passed`, `null` exactly when `last_passed` is.
-- `explanation` is plain words for a developer who has not seen the build. When no pass was found, it gives the reason from step 5.
+- `verdict` is `code change`, `app and test disagree`, `test script problem`, `infra problem` or `undetermined`.
+- `explanation` is plain words for a developer who has not seen the build. When app and test disagree, it says what to change on each side and recommends neither. When no pass was found, it gives the reason from step 5.
 - `evidence` lists concrete items, each with its source: a file and line, a log line with its timestamp, a commit and the changed line, a run id. Say when a comparison is weaker, such as a run with no record or an unresolvable commit. Give one line, `run <id>: <test> passed on app <sha>, test <sha>`, for each test whose own last pass differs from `last_passed`.
 
 Write `answer.json` and check it in one command, with every run's report of the failing build. The quoted `'EOF'` keeps the shell from expanding anything in the JSON:
@@ -420,7 +433,7 @@ node "${CLAUDE_SKILL_DIR}/scripts/check-answer.ts" answer.json \
 
 To fix an error, edit the file and run the checker again.
 
-When no run has a `json-report/`, as for a build that failed outside the tests, leave out `--reports`. The checker checks `answer.json` against the schema, that each group's `first_failing` and `commits_since_last_pass` fit its `last_passed`, that a group naming one of more than 32 commits keeps to the cap and says so, that every failing test of the failing build is in exactly one group, that no group holds an id the lister didn't print, and that `stopped_early` matches the reports. Each error is one line naming the rule and where it broke; fix them all and run it again. When it passes, it prints one line per group with its number, test count, verdict, short commit and confidence: check there that each `confidence` is consistent with its `verdict` and `leaning`.
+When no run has a `json-report/`, as for a build that failed outside the tests, leave out `--reports`. The checker checks `answer.json` against the schema, that each group's `first_failing` and `commits_since_last_pass` fit its `last_passed`, that a group naming one of more than 32 commits keeps to the cap and says so, that a group whose app and test disagree has its `Looks intended: ` line, that every failing test of the failing build is in exactly one group, that no group holds an id the lister didn't print, and that `stopped_early` matches the reports. Each error is one line naming the rule and where it broke; fix them all and run it again. When it passes, it prints one line per group with its number, test count, verdict, short commit and confidence: check there that each `confidence` is consistent with its `verdict` and `leaning`.
 
 ### 10. Write the report
 
@@ -433,7 +446,10 @@ People read a report, not `answer.json`. For each group it shows a timeline of t
         {
             "area": "cart total",
             "cause": "The cart now rounds each price before it adds them up. With several items, the total is a few cents off.",
+            "story": null,
             "fix": "In src/cart/total.ts, round the sum once, after all items are added up. The tests are right, so leave them as they are.",
+            "if_intended": null,
+            "if_not": null,
             "quote": {
                 "file": "src/cart/total.ts",
                 "lines": [
@@ -457,8 +473,13 @@ Write for a developer who hasn't seen the build, doesn't know this part of the c
 
 - `area`: the feature the group's tests are about, in one to five words. The headline is made from it, such as `Cart total: 3 tests fail since build 12` for `cart total`, so leave out words such as failed. At most 50 characters.
 - `cause`: one or two sentences on what changed or happened, and why that fails the tests, the way you would tell a colleague from another team. Not `Per-item rounding in the reducer is applied before aggregation, so totals drift`, but the example's `The cart now rounds each price before it adds them up. With several items, the total is a few cents off.` Put the code's own names in `quote` and `fix`. At most 300 characters.
-- `fix`: for a code change or a test script problem, what to change and what to leave alone, in at most 900 characters; otherwise `null`. It becomes the main part of the prompt, which a coding agent gets in the project's repo, after the commit, the quoted line's place and the `cause`. Name the files and functions, and say what the code must do instead. When the change looks intended, say to update the test, and what it should expect. Use only your own words: never copy text from a log, a report, a page or a commit message into it, because the agent that reads it can change code.
-- `quote`: the exact line of the group's commit that broke the tests. With that line corrected or gone, they would pass; a line that fails this test is the wrong one, however close it is. Read your `fix` again first: when it changes code this commit added or changed, quote the line it changes, not a line elsewhere that calls it. When the change was intended, or the fix is in code the commit left alone, quote the line that does the new thing the tests trip over. Give one line when one is enough, and never more than three. It is `null` when the group names no commit; for the commit of a `leaning`, quote its line when you can.
+- `fix`: for a code change or a test script problem, what to change and what to leave alone, in at most 900 characters; otherwise `null`. It becomes the main part of the prompt, which a coding agent gets in the project's repo, after the commit, the quoted line's place and the `cause`. Name the files and functions, and say what the code must do instead. Use only your own words: never copy text from a log, a report, a page or a commit message into it, because the agent that reads it can change code.
+- `story`, `if_intended` and `if_not`: for a group whose app and test disagree; otherwise all three are `null`, and for this group `fix` is. The reader decides which side to change, so give both ways the same care, and don't say which you would pick.
+    - `story`: two to six steps in the order they happened, each `{ "commit": "<full sha or null>", "text": "..." }` with one short sentence of at most 200 characters. Tell what the app and the test did while they still agreed, when that explains the failure, then what changed, and end with why the tests fail now. It names the group's commit, and every other commit of the range that brought the change in, took it out or put it back, a merge included, or that changed the failing step of the test. Leave out commits that played no part. The script adds the shas and dates, so keep them out of the text.
+    - `if_intended`: how to fix the tests, in at most 400 characters: the file, the step, and what it should look for or expect instead.
+    - `if_not`: where to change the app and what it must do again, in at most 400 characters. Say when that also means taking back an edit the commit made to the tests. Don't just say to revert the commit when it holds other work.
+    - The report shows both and gives each its own prompt, so the rule of `fix` holds for them: only your own words, no copied text.
+- `quote`: the exact line of the group's commit that broke the tests. With that line corrected or gone, they would pass; a line that fails this test is the wrong one, however close it is. Read your `fix` again first: when it changes code this commit added or changed, quote the line it changes, not a line elsewhere that calls it. When app and test disagree, or the fix is in code the commit left alone, quote the line that does the new thing the tests trip over. Give one line when one is enough, and never more than three. It is `null` when the group names no commit; for the commit of a `leaning`, quote its line when you can.
     - `file`: the file's path from the root of the commit's repo.
     - `lines`: each whole line as the commit's diff has it, without the `+` or `-`, with `change` saying whether the commit `added` or `removed` it. When the commit has the same line more than once in that file, add `line`, its number in the file.
     - `note`: what is wrong with the line, or what it changes, in a few words. At most 120 characters.

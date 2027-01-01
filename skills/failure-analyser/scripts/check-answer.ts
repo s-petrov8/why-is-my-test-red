@@ -3,8 +3,9 @@
  * schema/answer.schema.json. With the failing build's reports it also checks
  * that every failing test is in exactly one group and that `stopped_early`
  * holds the runs that stopped early. It always checks that each group's builds
- * are in order, and the confidence cap of a group that names one of many
- * commits. On success it prints one line per group: number, test count,
+ * are in order, the confidence cap of a group that names one of many commits,
+ * and that a group whose app and test disagree says why the change looks
+ * intended. On success it prints one line per group: number, test count,
  * verdict, short commit and confidence.
  *
  * Usage: node skills/failure-analyser/scripts/check-answer.ts <answer.json>
@@ -39,6 +40,12 @@ export const TESTED_COMMITS = 32;
 
 /** The most confidence of a group that names a commit out of more than that. */
 export const MANY_COMMITS_CONFIDENCE = 0.85;
+
+/** The verdict of a failure that either the test or the app can fix. */
+export const DISAGREE = 'app and test disagree';
+
+/** How the evidence line starts that shows the app's change was deliberate. */
+export const LOOKS_INTENDED = 'Looks intended: ';
 
 const USAGE =
     'Usage: node skills/failure-analyser/scripts/check-answer.ts <answer.json> [--reports <json-report/results.json> ...]\n';
@@ -263,6 +270,27 @@ export function commitCountErrors(answer: unknown): string[] {
     });
 }
 
+/**
+ * Lists the groups whose app and test disagree with no evidence line on why
+ * the app's change looks intended. Without one, it is a plain code change.
+ * @param answer - the parsed answer.json
+ * @returns one message per broken rule
+ */
+export function disagreeErrors(answer: unknown): string[] {
+    return groupViews(answer).flatMap(({ verdict, evidence }, i) =>
+        verdict === DISAGREE &&
+        !evidence.some(
+            (line) =>
+                line.startsWith(LOOKS_INTENDED) &&
+                line.length > LOOKS_INTENDED.length
+        )
+            ? [
+                  `both ways: ${groupName(i)} says ${DISAGREE} but has no evidence line starting "${LOOKS_INTENDED}"; quote what shows it, or say code change.`,
+              ]
+            : []
+    );
+}
+
 /** Reads the well-formed entries of a parsed answer's `stopped_early`. */
 function stoppedViews(answer: unknown): StoppedRun[] {
     if (!isRecord(answer) || !Array.isArray(answer.stopped_early)) return [];
@@ -422,6 +450,7 @@ function main(argv: string[]): number {
     const ruleErrors = [
         ...historyErrors(answer),
         ...commitCountErrors(answer),
+        ...disagreeErrors(answer),
         ...(args.reports.length > 0
             ? [
                   ...coverageErrors(answer, [...failing]),

@@ -24,7 +24,10 @@
             "required": [
                 "area",
                 "cause",
+                "story",
                 "fix",
+                "if_intended",
+                "if_not",
                 "quote",
                 "expected",
                 "received",
@@ -45,10 +48,36 @@
                     "minLength": 1,
                     "maxLength": 300
                 },
+                "story": {
+                    "description": "What changed, in order, and why the tests fail now. It names the group's commit and every other commit that brought the change in, took it out or put it back. Set exactly when the verdict is app and test disagree.",
+                    "anyOf": [
+                        {
+                            "type": "array",
+                            "minItems": 2,
+                            "maxItems": 6,
+                            "items": { "$ref": "#/$defs/step" }
+                        },
+                        { "type": "null" }
+                    ]
+                },
                 "fix": {
                     "description": "What to change and what to leave alone, for the prompt the report's button copies. In the analyser's own words, with no text copied from logs, reports or commit messages. Set exactly when the verdict is a code change or a test script problem.",
                     "anyOf": [
                         { "type": "string", "minLength": 1, "maxLength": 900 },
+                        { "type": "null" }
+                    ]
+                },
+                "if_intended": {
+                    "description": "If the change to the app was intended: how to fix the tests. Shown in the report and put in a prompt, so in the analyser's own words, like fix. Set exactly when the verdict is app and test disagree.",
+                    "anyOf": [
+                        { "type": "string", "minLength": 1, "maxLength": 400 },
+                        { "type": "null" }
+                    ]
+                },
+                "if_not": {
+                    "description": "If it wasn't: where to change the app, and how. The same rules as if_intended.",
+                    "anyOf": [
+                        { "type": "string", "minLength": 1, "maxLength": 400 },
                         { "type": "null" }
                     ]
                 },
@@ -81,6 +110,26 @@
                         { "type": "string", "minLength": 1, "maxLength": 300 },
                         { "type": "null" }
                     ]
+                }
+            }
+        },
+        "step": {
+            "type": "object",
+            "required": ["commit", "text"],
+            "additionalProperties": false,
+            "properties": {
+                "commit": {
+                    "description": "The full sha of the commit the step is about, or null for a step without one.",
+                    "anyOf": [
+                        { "type": "string", "pattern": "^[0-9a-f]{40}$" },
+                        { "type": "null" }
+                    ]
+                },
+                "text": {
+                    "description": "One short, plain sentence.",
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
                 }
             }
         },

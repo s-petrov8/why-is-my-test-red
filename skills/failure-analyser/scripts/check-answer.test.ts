@@ -5,7 +5,12 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { coverageErrors, groupTable } from './check-answer.ts';
+import {
+    answerErrors,
+    coverageErrors,
+    disagreeErrors,
+    groupTable,
+} from './check-answer.ts';
 
 const SHA = '0123456789abcdef0123456789abcdef01234567';
 const OTHER_SHA = 'fedcba9876543210fedcba9876543210fedcba98';
@@ -555,6 +560,40 @@ void describe('check-answer on many commits since the last pass', () => {
             check(answerOf(rest)).output,
             /- groups\[0\]\.commits_since_last_pass is missing\./
         );
+    });
+});
+
+void describe('check-answer when app and test disagree', () => {
+    const line = 'Looks intended: docs/search.md has the new name too';
+    const disagree = (change: object): unknown =>
+        answerOf({
+            ...group,
+            verdict: 'app and test disagree',
+            evidence: [line],
+            ...change,
+        });
+
+    void it('accepts a commit, a last pass and what shows the change was meant', () => {
+        assert.deepEqual(answerErrors(disagree({})), []);
+        assert.deepEqual(disagreeErrors(disagree({})), []);
+    });
+
+    void it('refuses one without a commit or a last pass', () => {
+        assert.notEqual(answerErrors(disagree({ commit: null })).length, 0);
+        assert.notEqual(
+            answerErrors(disagree({ last_passed: null })).length,
+            0
+        );
+    });
+
+    void it('refuses one that does not show the change was meant', () => {
+        for (const evidence of [['x'], ['Looks intended: ']]) {
+            assert.match(
+                disagreeErrors(disagree({ evidence })).join(),
+                /^both ways: group 1 \(groups\[0\]\) says app and test disagree but/
+            );
+        }
+        assert.deepEqual(disagreeErrors(answerOf(group)), []);
     });
 });
 

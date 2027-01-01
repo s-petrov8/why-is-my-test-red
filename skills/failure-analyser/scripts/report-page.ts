@@ -41,6 +41,18 @@ export interface Commit {
     out_of: number | null;
 }
 
+/** One step of a group's story, with the commit it is about. */
+export interface Step {
+    text: string;
+    commit: Pick<Commit, 'sha' | 'repo' | 'date'> | null;
+}
+
+/** One way to fix a failure, with the prompt its button copies. */
+export interface WayOut {
+    text: string;
+    prompt: string;
+}
+
 export interface ReportGroup {
     area: string;
     tests: string[];
@@ -59,6 +71,10 @@ export interface ReportGroup {
     first_failing: number | null;
     no_pass: string | null;
     missing: string | null;
+    /** What changed, in order, when app and test disagree. */
+    story?: Step[] | null;
+    /** Both fixes, when app and test disagree. */
+    ways_out?: { intended: WayOut; not_intended: WayOut } | null;
     prompt: string | null;
 }
 
@@ -110,7 +126,7 @@ function runUrl(repo: string, build: Build): string {
     return `${GITHUB}/${repo}/actions/runs/${build.run_id}`;
 }
 
-function commitUrl({ repo, sha }: Commit): string | null {
+function commitUrl({ repo, sha }: Pick<Commit, 'sha' | 'repo'>): string | null {
     return repo === null ? null : `${GITHUB}/${repo}/commit/${sha}`;
 }
 
@@ -142,6 +158,13 @@ export function when(date: string, thisYear?: number): string {
     const year =
         d.getUTCFullYear() === thisYear ? '' : ` ${d.getUTCFullYear()}`;
     return `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]}${year}, ${two(d.getUTCHours())}:${two(d.getUTCMinutes())} UTC`;
+}
+
+/** The failing build's year, which dates on the report leave out. */
+function yearOf({ failing_build: { created_at } }: Report): number | undefined {
+    return created_at === null
+        ? undefined
+        : new Date(created_at).getUTCFullYear();
 }
 
 export function capital(text: string): string {
@@ -251,13 +274,10 @@ export function timeline(group: ReportGroup, report: Report): Stop[] {
         })
     );
     if (commit) {
-        const built = report.failing_build.created_at;
-        const year =
-            built === null ? undefined : new Date(built).getUTCFullYear();
         stops.splice(builds.indexOf(firstWith(commit, group)), 0, {
             kind: 'commit',
             label: `${group.verdict === 'undetermined' ? 'Maybe' : 'Commit'} ${shortSha(commit.sha)}`,
-            lines: [when(commit.date, year), ...outOf(commit.out_of)],
+            lines: [when(commit.date, yearOf(report)), ...outOf(commit.out_of)],
             url: commitUrl(commit),
             quiet: false,
         });
@@ -395,6 +415,18 @@ function valueNames(group: ReportGroup): {
         : { expected: 'The tests expected', received: 'They got' };
 }
 
+/** Heads each way out of a failure that app and test can both fix. */
+function wayNames({ tests }: ReportGroup): {
+    intended: string;
+    not_intended: string;
+} {
+    const them = tests.length === 1 ? 'the test' : 'the tests';
+    return {
+        intended: `If the change was intended, fix ${them}`,
+        not_intended: "If it wasn't, change the app",
+    };
+}
+
 /** Text that is HTML already, so it goes into the page as it is. */
 export interface Html {
     html: string;
@@ -504,6 +536,14 @@ code,pre,dd{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;ove
 .values dd{margin:0}
 .expected{color:var(--ok-text)}
 .received{color:var(--bad-text)}
+.story{margin:0 0 16px;padding-left:22px}
+.story li{margin:0 0 6px}
+.story .sub{padding:0}
+.ways{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(280px,100%),1fr));gap:12px;margin:0 0 16px}
+.ways section{display:flex;flex-direction:column;padding:12px 14px;border:1px solid var(--edge);border-radius:8px;font-size:14px}
+.ways h3{margin:0 0 6px;font-size:14px;font-weight:600}
+.ways p{margin:0 0 12px;overflow-wrap:anywhere}
+.ways .actions{margin:auto 0 0}
 .actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;margin:0 0 16px;font-size:14px}
 button{display:inline-flex;align-items:center;gap:8px;padding:7px 14px;border:1px solid var(--none);border-radius:8px;background:transparent;color:inherit;font:inherit;cursor:pointer}
 button:hover{background:var(--fill)}
@@ -675,6 +715,29 @@ function quoteHtml(quote: Quote, commit: Commit): Html {
 </figure>`;
 }
 
+function promptButton(prompt: string): Html {
+    return markup`<div class="actions"><button type="button" data-prompt="${prompt}">${COPY_ICON}Copy prompt</button><span class="copied" role="status"></span></div>`;
+}
+
+function storyHtml(story: Step[], report: Report): Html {
+    const steps = story.map(({ text, commit }) =>
+        commit === null
+            ? markup`<li>${text}</li>`
+            : markup`<li>${text} <span class="sub">${link(commitUrl(commit), shortSha(commit.sha))}, ${when(commit.date, yearOf(report))}</span></li>`
+    );
+    return markup`<p><strong>What happened:</strong></p>
+<ol class="story">${steps}</ol>`;
+}
+
+function waysHtml(group: ReportGroup): Html {
+    const { ways_out: ways } = group;
+    if (!ways) return NOTHING;
+    const names = wayNames(group);
+    const way = (name: string, { text, prompt }: WayOut): Html =>
+        markup`<section><h3>${name}</h3><p>${text}</p>${promptButton(prompt)}</section>`;
+    return markup`<div class="ways">${way(names.intended, ways.intended)}${way(names.not_intended, ways.not_intended)}</div>`;
+}
+
 function groupHtml(group: ReportGroup, row: number, report: Report): Html {
     const { tag, sure } = verdictWords(group);
     const names = valueNames(group);
@@ -684,13 +747,15 @@ function groupHtml(group: ReportGroup, row: number, report: Report): Html {
 ${timelineHtml(timeline(group, report))}
 <p>${group.cause}</p>
 ${group.browsers ? markup`<p>${group.browsers}</p>` : NOTHING}
+${group.story ? storyHtml(group.story, report) : NOTHING}
 ${group.quote && group.commit ? quoteHtml(group.quote, group.commit) : NOTHING}
 <dl class="values">
 <div><dt>${names.expected}</dt><dd class="expected">${group.expected}</dd></div>
 <div><dt>${names.received}</dt><dd class="received">${group.received}</dd></div>
 </dl>
 ${group.missing === null ? NOTHING : markup`<p><strong>What is missing:</strong> ${group.missing}</p>`}
-${group.prompt === null ? NOTHING : markup`<div class="actions"><button type="button" data-prompt="${group.prompt}">${COPY_ICON}Copy prompt</button><span class="copied" role="status"></span></div>`}
+${waysHtml(group)}
+${group.prompt === null ? NOTHING : promptButton(group.prompt)}
 <details><summary>${count === 1 ? 'The test' : `The ${count} tests`}</summary><ul>${group.tests.map((test) => markup`<li>${test}</li>`)}</ul></details>
 </article>
 `;
@@ -842,7 +907,7 @@ function overviewTable({ columns, rows }: Overview, report: Report): string[] {
         const { tag } = verdictWords(group);
         const commit = brokenBy(group);
         return commit
-            ? `${tag} in ${markdownLink(shortSha(commit.sha), commitUrl(commit))}`
+            ? `${tag} ${group.ways_out ? 'since' : 'in'} ${markdownLink(shortSha(commit.sha), commitUrl(commit))}`
             : tag;
     };
     const states = rows.flatMap(({ cells }) => cells.map(({ state }) => state));
@@ -889,6 +954,32 @@ function quoteMarkdown(quote: Quote, commit: Commit): string[] {
     ];
 }
 
+function storyMarkdown(story: Step[], report: Report): string[] {
+    return [
+        '**What happened:**',
+        '',
+        ...story.map(({ text, commit }, i) => {
+            const named =
+                commit === null
+                    ? ''
+                    : ` (${markdownLink(shortSha(commit.sha), commitUrl(commit))}, ${when(commit.date, yearOf(report))})`;
+            return `${i + 1}. ${escapeMarkdown(text)}${named}`;
+        }),
+        '',
+    ];
+}
+
+function waysMarkdown(group: ReportGroup): string[] {
+    const { ways_out: ways } = group;
+    if (!ways) return [];
+    const names = wayNames(group);
+    return [
+        `- **${names.intended}:** ${escapeMarkdown(ways.intended.text)}`,
+        `- **${names.not_intended}:** ${escapeMarkdown(ways.not_intended.text)}`,
+        '',
+    ];
+}
+
 function groupMarkdown(group: ReportGroup, report: Report): string[] {
     const { tag, sure } = verdictWords(group);
     const names = valueNames(group);
@@ -900,6 +991,7 @@ function groupMarkdown(group: ReportGroup, report: Report): string[] {
         escapeMarkdown(group.cause),
         '',
         ...(group.browsers ? [escapeMarkdown(group.browsers), ''] : []),
+        ...(group.story ? storyMarkdown(group.story, report) : []),
         ...(group.quote && group.commit
             ? quoteMarkdown(group.quote, group.commit)
             : []),
@@ -908,6 +1000,7 @@ function groupMarkdown(group: ReportGroup, report: Report): string[] {
         ...(group.missing === null
             ? []
             : [`**What is missing:** ${escapeMarkdown(group.missing)}`, '']),
+        ...waysMarkdown(group),
     ];
 }
 
@@ -960,7 +1053,7 @@ export function summaryText(report: Report, reportUrl?: string): string {
         }
     }
     if (reportUrl !== undefined) {
-        const button = groups.some(({ prompt }) => prompt !== null)
+        const button = groups.some((g) => g.prompt !== null || g.ways_out)
             ? ', with a button that copies a prompt for the fix'
             : '';
         lines.push(`**[Open the full report](${reportUrl})**${button}`, '');

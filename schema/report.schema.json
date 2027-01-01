@@ -92,6 +92,7 @@
                 "verdict": {
                     "enum": [
                         "code change",
+                        "app and test disagree",
                         "test script problem",
                         "infra problem",
                         "undetermined"
@@ -128,9 +129,78 @@
                 },
                 "no_pass": { "$ref": "#/$defs/textOrNull" },
                 "missing": { "$ref": "#/$defs/textOrNull" },
+                "story": {
+                    "description": "What changed, in order, when app and test disagree.",
+                    "anyOf": [
+                        {
+                            "type": "array",
+                            "minItems": 1,
+                            "items": { "$ref": "#/$defs/step" }
+                        },
+                        { "type": "null" }
+                    ]
+                },
+                "ways_out": {
+                    "description": "Both fixes, when app and test disagree: one if the change to the app was intended, one if it wasn't.",
+                    "anyOf": [
+                        {
+                            "type": "object",
+                            "required": ["intended", "not_intended"],
+                            "additionalProperties": false,
+                            "properties": {
+                                "intended": { "$ref": "#/$defs/wayOut" },
+                                "not_intended": { "$ref": "#/$defs/wayOut" }
+                            }
+                        },
+                        { "type": "null" }
+                    ]
+                },
                 "prompt": {
                     "description": "The prompt the report's button copies.",
                     "$ref": "#/$defs/textOrNull"
+                }
+            }
+        },
+        "step": {
+            "type": "object",
+            "required": ["text", "commit"],
+            "additionalProperties": false,
+            "properties": {
+                "text": { "$ref": "#/$defs/text" },
+                "commit": {
+                    "anyOf": [
+                        {
+                            "type": "object",
+                            "required": ["sha", "repo", "date"],
+                            "additionalProperties": false,
+                            "properties": {
+                                "sha": {
+                                    "type": "string",
+                                    "pattern": "^[0-9a-f]{40}$"
+                                },
+                                "repo": {
+                                    "anyOf": [
+                                        { "$ref": "#/$defs/repo" },
+                                        { "type": "null" }
+                                    ]
+                                },
+                                "date": { "$ref": "#/$defs/date" }
+                            }
+                        },
+                        { "type": "null" }
+                    ]
+                }
+            }
+        },
+        "wayOut": {
+            "type": "object",
+            "required": ["text", "prompt"],
+            "additionalProperties": false,
+            "properties": {
+                "text": { "$ref": "#/$defs/text" },
+                "prompt": {
+                    "description": "The prompt its button copies.",
+                    "$ref": "#/$defs/text"
                 }
             }
         },

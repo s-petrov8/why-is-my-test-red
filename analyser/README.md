@@ -242,7 +242,7 @@ One JSON file per failing build, `answer.json` in the analyser's working folder.
 node skills/failure-analyser/scripts/check-answer.ts answer.json
 ```
 
-checks the answer against the schema and that each group's `first_failing` fits its `last_passed`: both set or both `null`, newer than `last_passed`, and not newer than the failing build. It also checks that `commits_since_last_pass` is set exactly when `last_passed` is, and the 0.85 cap above 32 commits with its evidence line. It prints that the answer matches and one line per group, or exits 1 with one line per broken rule, each naming where in the answer it broke. `json-schema.ts` supports only the keywords this repo's schemas use. It walks the whole schema once, when the script that uses it loads, and refuses any other keyword anywhere in it, so no rule is skipped for a file that happens not to reach it.
+checks the answer against the schema and that each group's `first_failing` fits its `last_passed`: both set or both `null`, newer than `last_passed`, and not newer than the failing build. It also checks that `commits_since_last_pass` is set exactly when `last_passed` is, and the 0.85 cap above 32 commits with its evidence line, and that a group whose app and test disagree has an evidence line starting `Looks intended: `. It prints that the answer matches and one line per group, or exits 1 with one line per broken rule, each naming where in the answer it broke. `json-schema.ts` supports only the keywords this repo's schemas use. It walks the whole schema once, when the script that uses it loads, and refuses any other keyword anywhere in it, so no rule is skipped for a file that happens not to reach it.
 
 One more option checks the answer against the build. The skill and the workflow give it whenever a run of the failing build has a report.
 
@@ -290,22 +290,23 @@ The shape:
 - `failing_build`: the run id of the build explained, as a number.
 - `stopped_early`: one entry for each run of the build in which at least one test didn't run, with the run number, the tests that ran and the tests in total; `[]` when every run was full. Tests skipped with `test.skip` or `test.fixme` are in neither number. A test didn't run when it has no result, or when its last result is `interrupted` or, without a skip annotation, `skipped`. The reason doesn't matter: a time limit, a maximum of failures, an interrupt, or a failed setup project or `beforeAll` hook that kept other tests from running. A run with no report has no entry.
 - `groups`: every failing test of the failing build, each in exactly one group. A group holds the tests that failed for one cause.
-- `verdict`: `code change`, `test script problem`, `infra problem` or `undetermined`.
-- `commit`: a full 40-character sha. For a code change, the app commit that broke the tests, always set; for a test script problem caused by a test-repo commit, that commit; otherwise `null`, and always `null` when the verdict is `infra problem` or `undetermined`.
+- `verdict`: `code change`, `app and test disagree`, `test script problem`, `infra problem` or `undetermined`.
+- `commit`: a full 40-character sha. For a code change, or when app and test disagree, the app commit that broke the tests, always set; for a test script problem caused by a test-repo commit, that commit; otherwise `null`, and always `null` when the verdict is `infra problem` or `undetermined`.
 - `confidence`: how strongly the evidence supports the verdict, from 0 to 1. The threshold is 0.7: below it the verdict is `undetermined`, and at or above it `leaning` is `null`.
 - `leaning`: always present. When the confidence is below 0.7, the verdict the evidence leaned towards, as `{ "verdict": "...", "commit": "<full sha or null>" }`, or `null` when it leaned nowhere; otherwise `null`.
 - `last_passed`: the last earlier build where the group's tests passed, as `{ "run_id", "ohrm_sha", "test_sha" }`, or `null` when none was found within 30 runs. Only builds whose app and test commits are ancestors of the failing build's count: a merged branch's builds count, and unmerged work on other branches, such as another branch on the fork, is skipped. `test_sha` is always set; `ohrm_sha` is `null` when that build ran a released image and its exact commit isn't recorded. When the group's tests passed last in different builds, it is the newest of them by creation time, since the commit that broke them all came after it. That holds only while the newer build also ran newer code: two counted builds can still be out of ancestor order, on two sides of a merge or because a later build ran an older commit, and then the evidence says so and the confidence is lower. Each test whose own last pass differs from `last_passed` gets an evidence line with its run and commits.
 - `first_failing`: the first failing build, in the same form: the first counted build after `last_passed` where a test of the group failed for the group's cause. A failure with another cause in between doesn't count: when a test passes in build 1, fails in build 2 while the database is down and fails from build 3 on because of a commit, it is build 3. When the group names a commit, the first failing build contains it. It is the failing build itself when no earlier build failed for the cause, and `null` exactly when `last_passed` is.
 - `commits_since_last_pass`: how many app and test commits lie after `last_passed`, up to the failing build, counted by git; `null` exactly when `last_passed` is. When the app and the tests share a repo, each commit counts once. The analyser was tested with at most 32. Above that, a group that names a commit has a confidence of at most 0.85 and an evidence line starting with the number, such as `50 commits since the last pass, more than the 32 tested, so the confidence is at most 0.85`. A group that names no commit is not capped for this.
 - `flake`: `true` when the group's tests both pass and fail on the same code. It is a flag beside the verdict, not a verdict.
-- `explanation`: what went wrong, in plain words. When no pass was found, it says why: the test is new, there are no earlier builds, older builds' files are deleted, or there was no pass in the last 30 builds, or however many there are. For an intended app change the test didn't follow, it says to update the test if the change was intended.
-- `evidence`: one or more concrete items, such as an error line, a log line with its timestamp, or a file and hunk from the diff.
+- `explanation`: what went wrong, in plain words. When no pass was found, it says why: the test is new, there are no earlier builds, older builds' files are deleted, or there was no pass in the last 30 builds, or however many there are. When app and test disagree, it says what to change on each side.
+- `evidence`: one or more concrete items, such as an error line, a log line with its timestamp, or a file and hunk from the diff. When app and test disagree, one starts with `Looks intended: ` and quotes what shows the app's change was deliberate.
 
 The schema leaves out the 0.7 confidence rule: the scorer counts a group that breaks it as wrong instead of refusing the answer.
 
 ### Verdicts
 
-- **Code change**: a change to the application since the last passing build broke the test, including dependency updates. An intended change the test didn't follow, such as a renamed button, is a code change too.
+- **Code change**: a change to the application since the last passing build broke the test, including dependency updates.
+- **App and test disagree**: a commit changed the app on purpose, the app does what the commit set out to do, and a test that passed before doesn't fit it, such as a renamed button the test looks for by its old name. Either side can be changed, and the evidence can't say which one the team wants. It needs a commit, an earlier pass and evidence that the change was deliberate; without that evidence it is a code change. Not knowing the cause is undetermined.
 - **Test script problem**: the test itself is at fault, including a change to the test code and test data collisions.
 - **Infra problem**: something outside the code and the test broke it, such as the environment or a third-party service.
 - **Undetermined**: the evidence does not support any other verdict with a confidence of 0.7 or more.
@@ -317,11 +318,13 @@ People read a report, drawn from `answer.json`, facts from git and the builds, a
 - what fails and since which build, the verdict and how sure the analyser is;
 - a timeline: a green dot for the last passed build, a diamond for the commit, and a red dot for each build that failed for the cause since, up to the failing one. A red ring is a build that failed for another reason, a grey ring one with no result for these tests. Dots and diamond link to their builds and commit. Only builds on the failing build's line of history are on it;
 - the cause in one or two sentences;
+- when app and test disagree, what happened step by step, with the commits;
 - in which browsers the tests fail and pass, when the build ran several Playwright projects;
 - the exact line of the commit that broke the tests, linked to its place on the commit's page;
 - what the tests expected and what they got;
 - for an undetermined group, what is missing;
-- for a code change or a test script problem, a button that copies a prompt for the fix.
+- for a code change or a test script problem, a button that copies a prompt for the fix;
+- when app and test disagree, both ways out, each with its own prompt: fix the test if the change was intended, change the app if it wasn't.
 
 The cards go from the oldest problem to the newest. A report with three groups or more starts with an overview of what broke when: a row for each group and a column for each build, with the marks of the timelines. On the web page, a row leads to its card. On the CI run page, the details of each group are folded away under the overview.
 
@@ -334,7 +337,7 @@ It is made in three steps:
     node skills/failure-analyser/scripts/report-data.ts <working folder> --repo <owner/repo>
     ```
 
-    The script checks that the texts fit `answer.json`. It looks each quoted line up in the commit's own diff and takes the text and the line number from git, so a line that isn't in the commit is refused. It reads each build's result from the reports the analyser downloaded, and puts the prompt together. It exits 1 with one line per error, for the analyser to fix.
+    The script checks that the texts fit `answer.json`. It looks each quoted line up in the commit's own diff and takes the text and the line number from git, so a line that isn't in the commit is refused. It checks that the commits of a story are in the failing build's code and in order, and takes their dates from git. It reads each build's result from the reports the analyser downloaded, and puts the prompt together. It exits 1 with one line per error, for the analyser to fix.
 
 3. **The report itself**, which `report-page.ts` draws with no AI, as a web page and as a short version for the CI run page:
 
@@ -344,10 +347,10 @@ It is made in three steps:
 
     GitHub's run page takes only Markdown and strips buttons, so the short version has the timeline, the line and both values, and links to the web page for the prompt. The web page is one file that loads nothing from elsewhere. The script checks `report.json` against its schema, escapes every text and builds every link itself, because the file comes out of the agent's sandbox.
 
-The prompt holds the analyser's own words and the names of commits, files and repos. It holds no text from logs, reports, pages or commit messages, because a coding agent that can change code will read it. It asks that agent to check the cause against the code first. There is none for an infra problem or an undetermined group.
+The prompt holds the analyser's own words and the names of commits, files and repos. It holds no text from logs, reports, pages or commit messages, because a coding agent that can change code will read it. It asks that agent to check the cause against the code first. When app and test disagree there are two, and each says whether the change was intended. There is none for an infra problem or an undetermined group.
 
 The CI job `sample-report` draws two made-up reports on every pull request of this repo, from `skills/failure-analyser/scripts/fixtures/report-page/`. The scorer reads only `answer.json`.
 
 ## Evaluation
 
-The evaluation repo is private and local; nothing in this repo holds its cards, answers or scores. Its mutator writes one answer card per planted fault, with the failing build, the tests the fault turns red, the right verdict and, for a code change, the commit. When the suite's known flaky test fails in that build, it gets a card of its own. The scorer, which uses no AI, counts a fault found when one group of the answer holds exactly the card's tests, with the card's verdict and, for a code change, a commit that matches to at least 7 characters. A group that breaks the confidence rule counts as wrong. The flake's card is judged the same way but left out of the totals. Beside found, it reports a confidence score: the average Brier penalty of the confidence the answer gave each fault, which is low when right answers are confident and wrong ones doubtful. The skill caps a group's confidence at 0.85 when its evidence is mixed or it names one of more than 32 commits, so a doubtful group shows it. The scorer knows nothing about OrangeHRM: what is right comes only from the cards.
+The evaluation repo is private and local; nothing in this repo holds its cards, answers or scores. Its mutator writes one answer card per planted fault, with the failing build, the tests the fault turns red, the right verdict and, for a code change, the commit. When the suite's known flaky test fails in that build, it gets a card of its own. The scorer, which uses no AI, counts a fault found when one group of the answer holds exactly the card's tests, with the card's verdict and, for a code change, a commit that matches to at least 7 characters. `app and test disagree` counts as a code change there, so cards need no label of their own for it. A group that breaks the confidence rule counts as wrong. The flake's card is judged the same way but left out of the totals. Beside found, it reports a confidence score: the average Brier penalty of the confidence the answer gave each fault, which is low when right answers are confident and wrong ones doubtful. The skill caps a group's confidence at 0.85 when its evidence is mixed or it names one of more than 32 commits, so a doubtful group shows it. The scorer knows nothing about OrangeHRM: what is right comes only from the cards.
