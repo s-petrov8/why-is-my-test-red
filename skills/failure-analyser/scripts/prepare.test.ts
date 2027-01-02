@@ -61,8 +61,8 @@ function shop() {
         folder,
         read,
         json: (name: string) => JSON.parse(read(name)),
-        async prepare(builds: MadeRun[], run: number, sha = '') {
-            const { api, server, asked } = await serve(REPO, builds);
+        async prepare(builds: MadeRun[], run: number, sha = '', size = 10) {
+            const { api, server, asked } = await serve(REPO, builds, size);
             servers.push(server);
             const explain = await prepare({
                 folder,
@@ -210,6 +210,60 @@ test('counts only builds on the same line, and none from a fork', async () => {
     );
     assert.equal(json('last-passes.json')[0].last_passed.run_id, 1);
     assert.ok(!asked.some((place) => /runs\/[23]\//.test(place)));
+});
+
+test('gets a large repo without its old files', async () => {
+    const { repo, first, folder, read, json, prepare } = shop();
+    repo.git('checkout', '--quiet', '-b', 'other');
+    const other = repo.commit('Elsewhere', { 'other.txt': '' });
+    repo.git('checkout', '--quiet', 'main');
+    const old = repo.commit('Try 5', { 'app/cart.js': '5\n' });
+    const good = repo.commit('Back to 3', { 'app/cart.js': '3\n' });
+    repo.commit('Move', { 'app/sum.js': '6\n', 'app/cart.js': '7\n' });
+    const broken = repo.commit('Tidy', { 'app/cart.js': '4\n' });
+    await prepare(
+        [
+            { id: 1, head_sha: first, artifacts: [report(passed)] },
+            { id: 2, head_sha: good, artifacts: [report(passed)] },
+            { id: 3, head_sha: other, artifacts: [report(passed)] },
+            { id: 4, head_sha: broken, artifacts: [report(failed)] },
+        ],
+        4,
+        '',
+        600 * 1024
+    );
+    assert.equal(json('last-passes.json')[0].last_passed.run_id, 2);
+    assert.equal(
+        read('changes-since-2.diff').trim(),
+        repo.git('log', '-p', '--format=commit %H %s', `${good}..${broken}`)
+    );
+    const clone = (...args: string[]) =>
+        spawnSync('git', ['-C', path.join(folder, 'repos/tests'), ...args], {
+            encoding: 'utf8',
+        });
+    const has = clone('cat-file', '--batch-all-objects', '--batch-check');
+    assert.ok(!has.stdout.includes(other), "another branch isn't downloaded");
+    assert.equal(clone('log', '-1', '--format=%s', old).stdout, 'Try 5\n');
+    const gone = clone('show', `${old}:app/cart.js`);
+    assert.notEqual(gone.status, 0, 'git no longer downloads an old file');
+});
+
+test('downloads earlier builds together, and reads them in order', async () => {
+    const { repo, first, read, json, prepare } = shop();
+    const broken = repo.commit('Tidy', { 'app/cart.js': '4\n' });
+    const builds: MadeRun[] = Array.from({ length: 12 }, (_, i) => ({
+        id: i + 1,
+        head_sha: i < 3 ? first : broken,
+        artifacts: [report(i < 3 ? passed : failed)],
+    }));
+    const { asked } = await prepare(builds, 12);
+    assert.equal(json('last-passes.json')[0].last_passed.run_id, 3);
+    const order = [...read('history-outcomes.txt').matchAll(/^== run (\d+)/gm)];
+    assert.deepEqual(
+        order.map(([, id]) => Number(id)),
+        [11, 10, 9, 8, 7, 6, 5, 4, 3]
+    );
+    assert.equal(asked.filter((place) => place.endsWith('/zip')).length, 12);
 });
 
 test("reads a pull request's build at GitHub's merge commit", async () => {

@@ -37,6 +37,9 @@ export interface Artifact {
 
 const ATTEMPTS = 3;
 
+/** How many artifacts are downloaded at the same time. */
+const DOWNLOADS = 6;
+
 /** An answer from GitHub that isn't a success. */
 export class ApiError extends Error {
     readonly status: number;
@@ -52,6 +55,8 @@ export class GitHub {
     private readonly token: string;
     /** How long to wait before the second attempt, in milliseconds. */
     private readonly pause: number;
+    private downloading = 0;
+    private readonly waiting: (() => void)[] = [];
 
     constructor(api: string, repo: string, token: string, pause = 2000) {
         this.root = `${api.replace(/\/$/, '')}/repos/${repo}`;
@@ -144,8 +149,18 @@ export class GitHub {
         return this.all(`/actions/runs/${run}/artifacts`, 'artifacts', 5);
     }
 
-    download(artifact: number): Promise<Buffer> {
-        return this.get(`/actions/artifacts/${artifact}/zip`, 600);
+    /** Downloads an artifact, once fewer than `DOWNLOADS` others are under way. */
+    async download(artifact: number): Promise<Buffer> {
+        if (this.downloading < DOWNLOADS) this.downloading++;
+        else await new Promise<void>((resolve) => this.waiting.push(resolve));
+        try {
+            return await this.get(`/actions/artifacts/${artifact}/zip`, 600);
+        } finally {
+            // The next one takes over this place.
+            const next = this.waiting.shift();
+            if (next) next();
+            else this.downloading--;
+        }
     }
 
     /** Reads a file on the default branch; undefined when there is none. */
