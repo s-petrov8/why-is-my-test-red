@@ -144,6 +144,7 @@ export class Repo {
         this.git('init', '--quiet', '--initial-branch=main');
         // GitHub lets a client ask for a commit by its sha.
         this.git('config', 'uploadpack.allowAnySHA1InWant', 'true');
+        this.git('config', 'uploadpack.allowFilter', 'true');
     }
 
     git(...args: string[]): string {
@@ -176,10 +177,16 @@ export interface MadeRun extends Partial<Run> {
     artifacts?: (Partial<Artifact> & { name: string; files?: Buffer })[];
 }
 
-/** Serves made-up builds the way GitHub's API does. */
+/**
+ * Serves made-up builds the way GitHub's API does.
+ * @param repo - the repo's owner and name
+ * @param builds - its builds
+ * @param size - the repo's size in kilobytes
+ */
 export async function serve(
     repo: string,
-    builds: MadeRun[]
+    builds: MadeRun[],
+    size = 10
 ): Promise<{ api: string; server: Server; asked: string[] }> {
     const asked: string[] = [];
     const runs = builds.map((build) => ({
@@ -187,7 +194,7 @@ export async function serve(
         event: 'push',
         status: 'completed',
         conclusion: 'success',
-        created_at: `2026-01-0${build.id}T10:00:00Z`,
+        created_at: `2026-01-${String(build.id).padStart(2, '0')}T10:00:00Z`,
         head_branch: 'main',
         path: '.github/workflows/playwright.yml',
         workflow_id: 7,
@@ -220,7 +227,7 @@ export async function serve(
         const run = runs.find((known) => known.id === Number(id));
         let answer: unknown;
         if (request.method !== 'GET') answer = undefined;
-        else if (place === '') answer = { size: 10 };
+        else if (place === '') answer = { size };
         else if (kind === 'workflows') {
             const before = url.searchParams.get('created')?.slice(1) ?? '';
             answer = {

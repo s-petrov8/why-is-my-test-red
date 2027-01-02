@@ -100,6 +100,23 @@ runs:
           with:
               node-version-file: ${{ github.action_path }}/.nvmrc
 
+        # Runs in the background while the next step collects the evidence, and "Finish installing"
+        # below waits for it. A build with nothing to explain doesn't need it and doesn't wait.
+        - name: Start installing Claude Code and its sandbox
+          if: steps.check.outputs.analyse == 'true'
+          shell: bash
+          env:
+              PLUGIN_DIR: ${{ github.action_path }}
+          run: |
+              log="$RUNNER_TEMP/install-claude.txt"
+              rm -f "$log" "$log.exit"
+              (
+                  code=0
+                  "$PLUGIN_DIR/agent-run/install.sh" || code=$?
+                  echo "$code" > "$log.part"
+                  mv "$log.part" "$log.exit"
+              ) > "$log" 2>&1 < /dev/null &
+
         # Downloads the reports, earlier builds and code, and masks secrets, with no AI. Only this
         # step and the check above get the GitHub token.
         - name: Get the build's evidence
@@ -119,12 +136,21 @@ runs:
                   exit 1
               fi
 
-        - name: Install Claude Code and its sandbox
+        - name: Finish installing Claude Code and its sandbox
           if: steps.prepare.outputs.explain == 'true'
           shell: bash
-          env:
-              PLUGIN_DIR: ${{ github.action_path }}
-          run: '"$PLUGIN_DIR/agent-run/install.sh"'
+          run: |
+              log="$RUNNER_TEMP/install-claude.txt"
+              for ((i = 0; i < 600; i++)); do
+                  [ ! -f "$log.exit" ] || break
+                  sleep 1
+              done
+              cat "$log"
+              if [ ! -f "$log.exit" ]; then
+                  echo "::error::Claude Code was not installed within 10 minutes."
+                  exit 1
+              fi
+              exit "$(cat "$log.exit")"
 
         # run.sh holds the agent's limits: its commands write only to the working folder, reach no
         # other machine and don't get the credentials. An action's step takes no timeout-minutes, so

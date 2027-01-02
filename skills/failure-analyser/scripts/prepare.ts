@@ -51,6 +51,15 @@ const CONFIG = '.github/why-is-my-test-red.yml';
 /** The most earlier builds on the failing build's line that are looked at. */
 const MAX_BUILDS = 30;
 
+/**
+ * How many earlier builds are downloaded together after the first. The first
+ * one is read alone, because that is often where the tests last passed.
+ */
+const BUILDS_AT_ONCE = 6;
+
+/** Builds are downloaded together up to this size, in bytes, as they are held in memory. */
+const MAX_AT_ONCE = 2 ** 30;
+
 /** An artifact above this size, in bytes, isn't downloaded. */
 const MAX_ARTIFACT = 1.5 * 2 ** 30;
 
@@ -107,7 +116,10 @@ class Finished extends Error {}
 /** Runs git in one folder, with the token only in its own environment. */
 class Clone {
     readonly dir: string;
+    /** Whether git left out the content of old files. */
+    partial = false;
     private readonly env: NodeJS.ProcessEnv;
+    private readonly lines = new Map<string, Set<string>>();
 
     constructor(dir: string, url: string, server: string, token: string) {
         this.dir = dir;
@@ -127,10 +139,11 @@ class Clone {
         this.git('remote', 'add', 'origin', url);
     }
 
-    private run(args: string[]) {
+    private run(args: string[], input?: string) {
         return spawnSync('git', ['-C', this.dir, ...args], {
             encoding: 'utf8',
             env: this.env,
+            input,
             maxBuffer: 2 ** 30,
             timeout: 900_000,
         });
@@ -148,10 +161,73 @@ class Clone {
         return status === 0 ? stdout : undefined;
     }
 
+    /**
+     * Tells whether a commit is in the history of another, which the clone
+     * holds in full. It looks the commit up in a list: asked about a commit it
+     * doesn't have, `git merge-base` in a partial clone downloads that commit
+     * with all its history.
+     */
     isAncestor(older: string, newer: string): boolean {
-        return (
-            this.try('merge-base', '--is-ancestor', older, newer) !== undefined
+        let line = this.lines.get(newer);
+        if (!line) {
+            line = new Set(this.git('rev-list', newer).split('\n'));
+            this.lines.set(newer, line);
+        }
+        return line.has(older);
+    }
+
+    /**
+     * Downloads what the changes of a range need in one go. Without it, git
+     * asks for the files of each commit separately.
+     */
+    fetchChanges(range: string): void {
+        if (!this.partial) return;
+        const wanted = new Set<string>();
+        const raw = ['--raw', '--no-abbrev', '--no-renames', '--format='];
+        for (const line of this.git('log', ...raw, range).split('\n')) {
+            const [, mode, before, after] =
+                /^:\d+ (\d+) ([0-9a-f]+) ([0-9a-f]+) /.exec(line) ?? [];
+            // A submodule's commit is in another repo.
+            if (!mode || mode === '160000') continue;
+            for (const sha of [before, after]) {
+                if (!/^0+$/.test(sha)) wanted.add(sha);
+            }
+        }
+        const here = this.git(
+            'cat-file',
+            '--batch-all-objects',
+            '--unordered',
+            '--batch-check=%(objectname)'
         );
+        for (const sha of here.split('\n')) wanted.delete(sha);
+        if (wanted.size === 0) return;
+        // When this fails, git log still gets the files one commit at a time.
+        this.run(
+            [
+                '-c',
+                'fetch.negotiationAlgorithm=noop',
+                'fetch',
+                '--quiet',
+                '--no-tags',
+                '--no-write-fetch-head',
+                '--filter=blob:none',
+                '--stdin',
+                'origin',
+            ],
+            `${[...wanted].join('\n')}\n`
+        );
+    }
+
+    /**
+     * Makes git say at once that an old file's content is missing. The AI has
+     * no network, so a download that git starts for it only costs time.
+     */
+    stopDownloads(): void {
+        if (!this.partial) return;
+        for (const key of ['promisor', 'partialclonefilter']) {
+            this.try('config', '--unset-all', `remote.origin.${key}`);
+        }
+        this.try('config', '--unset-all', 'extensions.partialClone');
     }
 }
 
@@ -274,6 +350,7 @@ class Preparation {
             explain = false;
             this.finish(error.message);
         }
+        this.tests.stopDownloads();
         this.write('prepared.json', {
             explain,
             test_repo: this.options.repo,
@@ -346,7 +423,8 @@ class Preparation {
         const given = await this.config();
         const prefix = given?.artifact_prefix ?? 'report-';
         const artifacts = newest(await github.artifacts(run));
-        const unpacked = await this.download(artifacts, given);
+        const { unpacked, notes } = await this.download(artifacts, given);
+        this.notes.push(...notes);
         const repoFiles = this.files(this.sha);
         const { evidence, problems } = collect(
             unpacked,
@@ -478,6 +556,7 @@ class Preparation {
             (await this.github.size()) > LARGE_REPO
                 ? ['--filter=blob:none']
                 : [];
+        tests.partial = filter.length > 0;
         const fetch = (what: string) =>
             tests.try(
                 'fetch',
@@ -557,7 +636,7 @@ class Preparation {
         artifacts: Artifact[],
         config: AnalyserConfig | undefined,
         names?: Set<string>
-    ): Promise<Unpacked[]> {
+    ): Promise<{ unpacked: Unpacked[]; notes: string[] }> {
         const there = artifacts.filter(({ expired }) => !expired);
         const named = config
             ? there.filter(({ name }) =>
@@ -571,30 +650,34 @@ class Preparation {
                 artifact.size_in_bytes <= MAX_UNLIKELY
         );
         const unpacked: Unpacked[] = [];
+        const notes: string[] = [];
+        const tried = new Set<string>();
         for (const group of [named, likely, rest]) {
-            for (const { id, name, size_in_bytes } of group) {
-                if (unpacked.some((known) => known.name === name)) continue;
-                if (size_in_bytes > MAX_ARTIFACT) {
-                    this.notes.push(
-                        `the artifact ${name} is too large to read`
-                    );
-                    continue;
-                }
-                try {
-                    const zip = await this.github.download(id);
-                    unpacked.push({ name, files: readZip(zip) });
-                } catch (error) {
-                    this.notes.push(
-                        `the artifact ${name} can't be read: ${(error as Error).message}`
-                    );
-                }
+            const open = group.filter(({ name }) => !tried.has(name));
+            const read = await Promise.all(
+                open.map(async ({ id, name, size_in_bytes }) => {
+                    if (size_in_bytes > MAX_ARTIFACT) {
+                        return `the artifact ${name} is too large to read`;
+                    }
+                    try {
+                        const zip = await this.github.download(id);
+                        return { name, files: readZip(zip) };
+                    } catch (error) {
+                        return `the artifact ${name} can't be read: ${(error as Error).message}`;
+                    }
+                })
+            );
+            for (const result of read) {
+                if (typeof result === 'string') notes.push(result);
+                else unpacked.push(result);
             }
+            for (const { name } of open) tried.add(name);
             const { evidence } = collect(unpacked, '', this.checkout, () =>
                 this.files(this.sha)
             );
             if (evidence.length > 0) break;
         }
-        return unpacked;
+        return { unpacked, notes };
     }
 
     private noReport(artifacts: Artifact[], problems: string[]): never {
@@ -730,25 +813,13 @@ class Preparation {
         const open = new Set(ids);
         const earlier: Earlier[] = [];
         const lines: string[] = [];
-        for (const run of counted) {
-            if (open.size === 0) break;
-            const artifacts = newest(await this.github.artifacts(run.id));
-            if (
-                artifacts.length > 0 &&
-                artifacts.every(({ expired }) => expired)
-            ) {
-                this.notes.push(
-                    `the walk through earlier builds stopped at run ${run.id}, because the files of that build and older ones are deleted`
-                );
-                break;
-            }
-            const build = await this.earlier(
-                run,
-                await this.download(artifacts, config, names),
-                failing,
-                ids,
-                app
-            );
+        for await (const { run, unpacked, notes } of this.builds(
+            counted,
+            config,
+            names
+        )) {
+            this.notes.push(...notes);
+            const build = await this.earlier(run, unpacked, failing, ids, app);
             const place = `run ${run.id} (build ${run.run_number}, ${run.created_at}, ${run.conclusion}, commit ${run.head_sha})`;
             if (!build) {
                 lines.push(`== ${place}: its app commit isn't on this line`);
@@ -761,6 +832,7 @@ class Preparation {
                 lines.push(`${id}\t${outcome}`);
                 if (outcome.startsWith('passed')) open.delete(id);
             }
+            if (open.size === 0) break;
         }
         this.write(
             'history-outcomes.txt',
@@ -782,6 +854,56 @@ class Preparation {
                 .join('')
         );
         return earlier;
+    }
+
+    /**
+     * Downloads earlier builds, newest first: one, then several together. It
+     * stops at a build whose files are all deleted.
+     */
+    private async *builds(
+        runs: Run[],
+        config: AnalyserConfig | undefined,
+        names: Set<string>
+    ): AsyncGenerator<{ run: Run; unpacked: Unpacked[]; notes: string[] }> {
+        for (let at = 0, count = 1; at < runs.length; count = BUILDS_AT_ONCE) {
+            const listed = await Promise.all(
+                runs.slice(at, at + count).map(async (run) => ({
+                    run,
+                    artifacts: newest(await this.github.artifacts(run.id)),
+                }))
+            );
+            const batch: typeof listed = [];
+            let deleted: Run | undefined;
+            let size = 0;
+            for (const build of listed) {
+                const { run, artifacts } = build;
+                if (
+                    artifacts.length > 0 &&
+                    artifacts.every(({ expired }) => expired)
+                ) {
+                    deleted = run;
+                    break;
+                }
+                for (const artifact of artifacts)
+                    size += artifact.size_in_bytes;
+                if (batch.length > 0 && size > MAX_AT_ONCE) break;
+                batch.push(build);
+            }
+            const downloaded = await Promise.all(
+                batch.map(async ({ run, artifacts }) => ({
+                    run,
+                    ...(await this.download(artifacts, config, names)),
+                }))
+            );
+            yield* downloaded;
+            if (deleted) {
+                this.notes.push(
+                    `the walk through earlier builds stopped at run ${deleted.id}, because the files of that build and older ones are deleted`
+                );
+                return;
+            }
+            at += batch.length;
+        }
     }
 
     /** Reads one earlier build; undefined when its app isn't on this line. */
@@ -809,9 +931,6 @@ class Preparation {
         const sha = record?.sha ?? run.head_sha;
         if (evidence.length > 0) {
             if (!record) return undefined;
-            if (app.clone !== this.tests) {
-                app.clone.try('fetch', '--quiet', '--no-tags', 'origin', sha);
-            }
             if (!app.clone.isAncestor(sha, app.sha)) return undefined;
         }
         const outcomes =
@@ -873,6 +992,7 @@ class Preparation {
             for (const [name, clone, from, to] of ranges) {
                 const range = `${from}..${to}`;
                 const file = `${name}-since-${run.id}`;
+                clone.fetchChanges(range);
                 this.write(
                     `${file}.txt`,
                     clone.git('log', '--oneline', '--stat', range)

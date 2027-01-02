@@ -93,7 +93,7 @@ Opus 5.5 needs Claude Code 2.1.280 or later; the action installs 2.1.341 (`agent
 
 GitHub downloads this repo with the action, at the release or commit the caller pinned, so a project runs the skill of its own release. The answer goes only to the run, unless the project publishes its reports as described below. The job summary holds the short version of the report and links to the full one, the artifact `why-is-my-test-red-<run_id>.html`, which opens in the browser. `answer.json`, `report.json` and `prepared.json` are in the artifact `analysis-<run_id>`. When the analyser wrote no report, the summary says so and gives what `answer.json` says of each group. An answer that breaks a rule of `check-answer.ts` fails the job, with the errors in the summary and in `answer-check.txt` in the artifact.
 
-The caller's job sets the machine and the time limit. The action needs an Ubuntu runner, only GitHub's own are tested, and it stops the agent after 40 minutes. Give it a job of its own: it installs Node and Claude Code, and turns off an Ubuntu setting that its sandbox can't work with.
+The caller's job sets the machine and the time limit. The action needs an Ubuntu runner, only GitHub's own are tested, and it stops the agent after 40 minutes. Give it a job of its own: it installs Node and Claude Code, and turns off an Ubuntu setting that its sandbox can't work with. Claude Code is installed while the evidence is collected.
 
 **Limits on the agent.** `agent-run/run.sh` and `agent-run/settings.json` set them. Claude Code's sandbox runs every shell command of the agent, and no command can ask to leave it:
 
@@ -198,6 +198,8 @@ The test repo's `.github/why-is-my-test-red.yml` tells the analyser where things
 The analyser reads the config at the failing build's test commit, so an old build is read with the config it had. A test commit older than the file is read with the config on the default branch.
 
 It reads the app repo URL and the app commit from the failing build's `why-is-my-test-red-build.json`; without that file, in CI, the app is in the test repo. For each failing test it finds the last earlier build on the failing build's line of history where that test passed, by walking up to 30 earlier runs of the workflow, newest first, and compares the code of the two builds. Different tests can have different last passing builds.
+
+In CI, `prepare.ts` reads the newest earlier build alone, then six at a time, until every failing test has a pass. A repo above 500 MB is cloned without the content of old files: the folder then holds every commit, but only the failing build's files and the changes since each last pass.
 
 With a config, each build uploads one artifact per run, `evidence-run-N`, through `.github/actions/upload-evidence`, with:
 

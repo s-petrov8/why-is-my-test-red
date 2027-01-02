@@ -82,6 +82,7 @@ Steps 7 to 10 are the same, with these files.
 - `notes` says what couldn't be read or had to be guessed. Name a note that bears on a group in its evidence, and lower the confidence when it leaves a link open.
 - A project without a config of its own gets a guessed one: `test_paths` is the folder of the spec files. Test helpers can be elsewhere, so judge a changed file by what it is, not by its folder alone.
 - The files of a failing test are in `evidence/failing/<artifact>/test-results/<number>-<test>-<browser>/`, named by attempt, such as `attempt-1-error-context.md` and `attempt-3-screenshot.png`. Its traces are unpacked in `traces/<artifact>/<the same folder>/attempt-<n>/`, with the list of requests in `requests.txt`. Many projects record a trace only on the first retry, so look at every attempt. Read the screenshot when the text doesn't show the cause.
+- A large repo is cloned without the content of old files. Every commit is there with its message and its list of files, and so are the failing build's files and the changes since each last pass. Anything older, such as `git show <old commit>`, ends with `unable to read <sha>`. That content can't be had here, so don't try another way to get it: say in the evidence that you couldn't read it.
 - `[masked-24-characters]` stands for a secret of that length, such as a token, a cookie or a password. It is never the cause by itself. An empty value isn't masked.
 - `job-logs/` holds the logs of the failed jobs, for what happened outside the tests.
 
